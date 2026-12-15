@@ -144,6 +144,37 @@ whose worktree's git index has not changed for that long. Their data stays in th
 minute. `lazy-tree service up`, `lazy-tree ddev apply` and so `ddev start` through the hook start them again in well
 under a second (0.75 s for a shop database, 0.2 s for Postgres), and rewrite `export`, because the host port can change.
 
+## `[domains]` (a worktree's own hostnames, anywhere)
+
+Every linked worktree answers on its own hostnames: with DDEV `<project>-<slug>.ddev.site` and one per storefront
+domain, or the ones `hosts` gives. `[domains]` puts those hostnames where the project keeps its URLs: in files and in
+the worktree's own database. It works for any project, with or without DDEV. Shopware's `sales_channel_domain` and
+Magento's base URLs are already handled without it.
+
+```toml
+[domains]
+hosts = { "api.shop.test" = "api-{{slug}}.shop.test" }
+files = [".env.local", "config/packages/local.yaml"]
+sql = ["UPDATE core_config_data SET value = REPLACE(value, '{{from}}', '{{to}}') WHERE path LIKE 'web/%'"]
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `hosts` | DDEV's map | Extra pairs, primary host to worktree host. `{{slug}}` is the worktree's slug, `{{project}}` its project name. They add to, and win over, the pairs DDEV's `additional_hostnames` and `additional_fqdns` give |
+| `files` | `[]` | Files in the worktree where every primary host becomes the worktree's host. Only whole hostnames are replaced: `cdn.shop.test` and `shop.test.example` stay when `shop.test` moves. Files tracked by git are skipped with a warning, because the change would be committed; use an ignored file such as `.env.local` |
+| `sql` | `[]` | Statements run once per host pair, with `{{from}}` and `{{to}}`, in the worktree's own database: the `image` database in DDEV, or the service below |
+| `service` | none | Run `sql` in this `[[service]]` instead, for Postgres, a second MySQL or anything with a shell |
+| `exec` | none | With `service`: the command that takes the sql as its last argument, such as `["psql", "-U", "app", "-d", "app", "-c"]` |
+
+What lazy-tree guarantees:
+
+- **Runs once per database.** The sql runs again only when the container is new (a reclone) or the statements
+  change. Files are rewritten on every run, and a second run finds nothing left to replace.
+- **Never in a shared database.** With `primary-ddev`, `primary`, `isolated` or `clone`, `sql` is skipped with a
+  warning: one worktree's hostnames would land in a database others use, or the database is not running yet.
+- **Only hostnames go into sql.** Every `{{from}}` and `{{to}}` is checked to be letters, digits, dots and dashes.
+- **The primary checkout is never changed.**
+
 ## `[services]`
 
 | Key | Default | Meaning |

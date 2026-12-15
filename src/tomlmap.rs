@@ -92,7 +92,7 @@ pub fn unknown_keys(table: &Table) -> Vec<String> {
     let mut out = Vec::new();
     for (k, v) in table {
         match v {
-            Value::Table(_) if k == "image" => {}
+            Value::Table(_) if k == "image" || k == "domains" => {}
             Value::Array(_) if k == "service" => {}
             Value::Table(inner) => {
                 out.extend(

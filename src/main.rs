@@ -7,6 +7,7 @@ mod ddev;
 mod deps;
 mod docker;
 mod doctor;
+mod domains;
 mod envfile;
 mod files;
 mod fsx;

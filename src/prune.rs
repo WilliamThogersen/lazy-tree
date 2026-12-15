@@ -579,6 +579,7 @@ pub fn run(o: Opts) -> Result<()> {
         source: PathBuf::new(),
         image: None,
         services: None,
+        domains: None,
     }
     .store_root();
     let store = PathBuf::from(store.display().to_string().trim_end_matches('/'));

@@ -151,6 +151,7 @@ pages are already in the page cache every worktree shares.
 | Databases and services | MySQL, in DDEV | MySQL, Postgres, Redis, any image with its state in a directory |
 | Without DDEV | no | `lazy-tree up` |
 | In DDEV | MySQL only | any service, replacing DDEV's own `db`, `redis` and others |
+| Per-worktree domains | Shopware and Magento only | any file, any SQL, any database (`[domains]`) |
 | Idle worktrees | keep running | stopped, started on demand |
 | Linux | glibc 2.39 and newer | any distribution (static binary) |
 
@@ -284,6 +285,34 @@ the web container's environment and starts the service on DDEV's network. The wo
 
 The `[image]` example under [Use](#use): the seed comes from the shop's mydumper image, orders, carts and logs come
 along as empty tables, and DDEV's web container in each worktree is pointed at the worktree's own database.
+
+### Each worktree on its own domain, in files and the database
+
+```toml
+[domains]
+files = [".env.local"]
+sql = ["UPDATE domain SET url = REPLACE(url, '{{from}}', '{{to}}')"]
+service = "pg"
+exec = ["psql", "-U", "app", "-d", "app", "-c"]
+```
+
+Tested with DDEV, a PHP page and the Postgres service above, in two worktrees:
+
+```text
+$ curl https://domdemo-feature-a.ddev.site/      200
+host=domdemo-feature-a.ddev.site
+env=https://domdemo-feature-a.ddev.site
+db=https://domdemo-feature-a.ddev.site/ https://domdemo-feature-a.ddev.site/ https://other.example/
+
+$ curl https://domdemo-feature-b.ddev.site/      200
+host=domdemo-feature-b.ddev.site
+env=https://domdemo-feature-b.ddev.site
+db=https://domdemo-feature-b.ddev.site/ https://domdemo-feature-b.ddev.site/ https://other.example/
+```
+
+Both of the primary's domains (`domdemo.ddev.site`, `domdemo.dk`) moved, `other.example` did not, the primary's database and
+files are untouched, and a second run changes nothing. Without DDEV, `hosts` gives the pairs:
+`hosts = { "shop.test" = "{{slug}}.shop.test" }`.
 
 ### Ten agents, four at a time
 

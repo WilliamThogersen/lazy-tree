@@ -752,6 +752,7 @@ mod tests {
             source: PathBuf::new(),
             image: None,
             services: None,
+            domains: None,
         };
         assert_eq!(
             seed_list(&s),

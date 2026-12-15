@@ -214,7 +214,16 @@ fn run_plain(ctx: &Ctx, opts: &Options) -> Result<()> {
     files::from_primary(ctx, &mut mounts);
     let started = if ctx.is_worktree {
         let env = ctx.env_rel();
-        crate::services::apply(&ctx.root, &ctx.settings, &env, opts.reclone)?.started
+        let started = crate::services::apply(&ctx.root, &ctx.settings, &env, opts.reclone)?.started;
+        crate::domains::apply(
+            &ctx.root,
+            &ctx.settings,
+            &ctx.host_map,
+            &crate::domains::Target::Unavailable(
+                "this checkout has no DDEV database; set service and exec in [domains] to name a [[service]]",
+            ),
+        )?;
+        started
     } else {
         0
     };
@@ -223,6 +232,25 @@ fn run_plain(ctx: &Ctx, opts: &Options) -> Result<()> {
         mounts.len()
     ));
     Ok(())
+}
+
+fn domain_target<'a>(ctx: &Ctx, o: &'a DbOutcome) -> crate::domains::Target<'a> {
+    use crate::domains::Target;
+    match ctx.settings.mode {
+        DbMode::Image if !o.container.is_empty() => Target::Mysql {
+            container: &o.container,
+            db: &o.db_name,
+        },
+        DbMode::Clone => Target::Unavailable(
+            "db.mode clone starts the worktree's database with ddev start, after lazy-tree runs; use db.mode image",
+        ),
+        DbMode::Off => Target::Unavailable(
+            "db.mode off: DDEV's own database is not running when lazy-tree runs; use db.mode image",
+        ),
+        _ => Target::Unavailable(
+            "this db.mode shares one database between worktrees, so rewriting it would change the others; use db.mode image",
+        ),
+    }
 }
 
 fn ddev_services(ctx: &Ctx, o: &mut dbstep::DbOutcome, reclone: bool) -> Result<()> {
@@ -272,6 +300,14 @@ pub fn run(target: &Path, opts: &Options) -> Result<()> {
     let mut o = dbstep::run(&mut ctx, opts.reclone)?;
     ddev_services(&ctx, &mut o, opts.reclone)?;
     dbstep::domains(&ctx, &o)?;
+    if ctx.is_worktree {
+        crate::domains::apply(
+            &ctx.root,
+            &ctx.settings,
+            &ctx.host_map,
+            &domain_target(&ctx, &o),
+        )?;
+    }
     dbstep::magento_files(&ctx, &o)?;
     restore_services(&ctx, &o);
     render::local_config(&ctx, &o);
