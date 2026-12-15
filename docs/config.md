@@ -104,6 +104,43 @@ layer.
 The seed is rebuilt only when its inputs change: the source image, this section,
 the skip file or the post-seed files.
 
+## `[[service]]` (any Docker image)
+
+One block per stateful container: Postgres, Redis, OpenSearch, MariaDB, MinIO and so on. lazy-tree runs the image
+once, fills it with the `seed` steps, stops it and commits the result as `lazy-tree/<repo>-<name>-seed:<hash>`. Every
+linked worktree then runs its own container on that image, and Docker's copy-on-write layer holds only what the
+worktree changes. Works with or without DDEV.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `name` | required | Lowercase letters, digits and dashes. The container is `lt-<repo>-<worktree>-<name>` |
+| `image` | required | The server image |
+| `data` | required | Where the server keeps its state. Must be outside every `VOLUME` the image declares, or each worktree would get a full copy; lazy-tree refuses that with an explanation. Point the server at it, e.g. `PGDATA` |
+| `port` | none | Container port published on `127.0.0.1` with a free host port |
+| `env` | `{}` | Container environment |
+| `command` | the image's | Container command |
+| `ready` | running | Command run in the container until it exits 0 |
+| `seed_files` | `[]` | Repo files copied to `/lazy-tree/seed/` for the seed steps |
+| `seed_from` | none | `{ image, path }`: a directory copied out of another image to `/lazy-tree/seed/from`, e.g. a dump image |
+| `seed` | `[]` | Commands run in the container, in order, to fill it. `/lazy-tree/seed` is removed before the commit |
+| `export` | `{}` | Env vars written to `env_file`. `{{host}}` is the container name (for other containers on `ddev_default`), `{{port}}` the container port, `{{host_port}}` the published port on `127.0.0.1` |
+| `env_file` | `db.env_file`, else `.env` | Where `export` goes |
+| `mode` | `layer` | `layer` or `off` |
+| `cpus`, `memory` | `"2"`, none | Docker limits per worktree |
+| `ready_timeout_secs` | `120` | |
+| `seed_timeout_minutes` | `60` | Per seed step |
+
+The seed is rebuilt only when its recipe changes: the image, `data`, `env`, `command`, the seed steps, the
+`seed_from` image or a seed file. `lazy-tree ddev apply` starts every `layer` service in a linked worktree;
+`lazy-tree service up|stop|rm|reclone|seed|list [name]` works in any checkout.
+
+### Idle stop
+
+`lazy-tree idle --minutes 20 --apply` stops lazy-tree containers whose network and disk counters have not moved and
+whose worktree's git index has not changed for that long. Their data stays in the container. `--watch` checks every
+minute. `lazy-tree service up`, `lazy-tree ddev apply` and so `ddev start` through the hook start them again in well
+under a second, and rewrite `export`, because the host port can change.
+
 ## `[services]`
 
 | Key | Default | Meaning |

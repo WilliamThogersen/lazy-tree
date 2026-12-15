@@ -180,10 +180,10 @@ pub fn seed_tag(root: &Path, cfg: &ImageCfg) -> Result<String> {
     Ok(format!("lazy-tree/{}-seed:{key}", project(root)))
 }
 
-struct Cleanup {
-    containers: Vec<String>,
-    networks: Vec<String>,
-    images: Vec<String>,
+pub struct Cleanup {
+    pub containers: Vec<String>,
+    pub networks: Vec<String>,
+    pub images: Vec<String>,
 }
 
 impl Drop for Cleanup {
@@ -200,7 +200,7 @@ impl Drop for Cleanup {
     }
 }
 
-fn pull(image: &str) -> Result<()> {
+pub fn pull(image: &str) -> Result<()> {
     out::log(&format!("pull {image}"));
     docker::cmd()
         .args(["pull", "-q", image])
@@ -567,7 +567,7 @@ pub fn container(root: &Path) -> String {
     format!("lt-{}-db", hosts::project_name(root))
 }
 
-fn ensure_network() {
+pub fn ensure_network() {
     if !docker::ok(&["network", "inspect", "ddev_default"]) {
         let _ = docker::run(&["network", "create", "ddev_default"]);
     }

@@ -95,6 +95,7 @@ pub struct Settings {
     pub mode: DbMode,
     pub source: PathBuf,
     pub image: Option<toml::Table>,
+    pub services: Option<toml::Value>,
 }
 
 impl Settings {
@@ -189,10 +190,12 @@ pub fn load(root: &Path) -> Result<Option<Settings>> {
     let mut vars = base_vars();
     let text = fsx::read_capped(&source)?;
     let mut image = None;
+    let mut services = None;
     if source.extension().is_some_and(|e| e == "toml") {
         let table: toml::Table =
             toml::from_str(&text).with_context(|| format!("invalid {}", source.display()))?;
         image = table.get("image").and_then(|v| v.as_table()).cloned();
+        services = table.get("service").cloned();
         crate::tomlmap::apply(&table, &mut vars)?;
     } else {
         apply_legacy(&text, &mut vars);
@@ -200,21 +203,21 @@ pub fn load(root: &Path) -> Result<Option<Settings>> {
     if vars.get("WTO_ENABLED").map(String::as_str) != Some("1") {
         return Ok(None);
     }
-    finish(root, vars, source, image).map(Some)
+    finish(root, vars, source, (image, services)).map(Some)
 }
 
 pub fn not_opted_in(root: &Path) -> Result<Settings> {
     let mut vars = base_vars();
     vars.insert("WTO_SHARE_DEPS".into(), "0".into());
     vars.insert("WTO_SHARED_DB".into(), "0".into());
-    finish(root, vars, PathBuf::new(), None)
+    finish(root, vars, PathBuf::new(), (None, None))
 }
 
 fn finish(
     root: &Path,
     mut vars: BTreeMap<String, String>,
     source: PathBuf,
-    image: Option<toml::Table>,
+    (image, services): (Option<toml::Table>, Option<toml::Value>),
 ) -> Result<Settings> {
     if let Some(store) = vars.get_mut("WTO_STORE_ROOT") {
         while store.len() > 1 && store.ends_with('/') {
@@ -240,6 +243,7 @@ fn finish(
         mode,
         source,
         image,
+        services,
     };
     default_container(root, &mut settings);
     Ok(settings)

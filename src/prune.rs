@@ -549,6 +549,7 @@ pub fn run(o: Opts) -> Result<()> {
         mode: DbMode::Off,
         source: PathBuf::new(),
         image: None,
+        services: None,
     }
     .store_root();
     let store = PathBuf::from(store.display().to_string().trim_end_matches('/'));

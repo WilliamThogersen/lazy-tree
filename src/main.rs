@@ -16,6 +16,7 @@ mod hashing;
 mod hook;
 mod hosts;
 mod hubdb;
+mod idle;
 mod imagedb;
 mod init;
 mod lock;
@@ -30,6 +31,7 @@ mod rabbit;
 mod redis;
 mod registry;
 mod render;
+mod services;
 mod settings;
 mod shellscan;
 mod shopware;
@@ -90,6 +92,21 @@ enum Command {
         dir: Option<PathBuf>,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
+    },
+    Service {
+        #[arg(short = 'C', value_name = "DIR")]
+        dir: Option<PathBuf>,
+        #[arg(default_value = "list")]
+        verb: String,
+        name: Option<String>,
+    },
+    Idle {
+        #[arg(long, default_value_t = 20)]
+        minutes: u64,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        watch: bool,
     },
     Measure {
         #[arg(default_value = "report")]
@@ -163,6 +180,14 @@ fn db(dir: Option<PathBuf>, args: &[String]) -> Result<()> {
     Ok(())
 }
 
+fn service(dir: Option<PathBuf>, verb: &str, name: Option<&str>) -> Result<()> {
+    let start = absolute(&dir.unwrap_or_else(|| PathBuf::from(".")));
+    let root = git::toplevel(&start).context("not inside a git checkout")?;
+    let s =
+        settings::load(&root)?.context("this repo has no .lazy-tree.toml with enabled = true")?;
+    services::command(&root, &s, verb, name)
+}
+
 fn run(cli: Cli) -> Result<i32> {
     match cli.command {
         Command::Init { path, force } => init::run(&absolute(&path), force)?,
@@ -211,6 +236,16 @@ fn run(cli: Cli) -> Result<i32> {
             })?;
         }
         Command::Db { dir, args } => db(dir, &args)?,
+        Command::Service { dir, verb, name } => service(dir, &verb, name.as_deref())?,
+        Command::Idle {
+            minutes,
+            apply,
+            watch,
+        } => idle::run(&idle::Opts {
+            minutes,
+            apply,
+            watch,
+        }),
         Command::Measure { command, path } => measure::run(&command, path.as_deref())?,
     }
     Ok(0)

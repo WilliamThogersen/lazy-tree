@@ -221,6 +221,13 @@ pub fn run(target: &Path, opts: &Options) -> Result<()> {
     deps::mount_only(&ctx, &mut mounts)?;
     files::from_primary(&ctx, &mut mounts);
     let mut o = dbstep::run(&mut ctx, opts.reclone)?;
+    if ctx.is_worktree {
+        let env = ctx.env_rel();
+        let started = crate::services::apply(&ctx.root, &ctx.settings, &env, opts.reclone)?;
+        if started > 0 {
+            out::log(&format!("services: {started} running on their seeds"));
+        }
+    }
     dbstep::domains(&ctx, &o)?;
     dbstep::magento_files(&ctx, &o)?;
     restore_services(&ctx, &o);

@@ -93,6 +93,7 @@ pub fn unknown_keys(table: &Table) -> Vec<String> {
     for (k, v) in table {
         match v {
             Value::Table(_) if k == "image" => {}
+            Value::Array(_) if k == "service" => {}
             Value::Table(inner) => {
                 out.extend(
                     inner
