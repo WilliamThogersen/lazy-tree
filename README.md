@@ -1,4 +1,9 @@
-<h1 align="center">lazy-tree</h1>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.svg">
+    <img src="docs/media/logo-light.svg" alt="lazy-tree" width="560">
+  </picture>
+</p>
 
 <p align="center">
   <b>Ten agents, ten git worktrees, one DDEV project, and one database's worth of disk.</b><br>

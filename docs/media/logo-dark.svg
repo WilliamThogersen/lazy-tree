@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 660 180" width="660" height="180" role="img" aria-label="lazy-tree">
+  <g fill="none" stroke-linecap="round" stroke-width="9">
+    <path d="M90 160 C90 140 30 146 30 122 V90" stroke="#56d364"/>
+    <path d="M90 150 C90 130 150 136 150 112 V82" stroke="#56d364"/>
+    <path d="M90 140 C90 118 58 122 58 100 V72" stroke="#3fb950"/>
+    <path d="M90 124 C90 102 122 106 122 84 V60" stroke="#46bd63"/>
+    <path d="M90 170 V48" stroke="#2da44e"/>
+  </g>
+  <circle cx="90" cy="44" r="14" fill="#2da44e"/>
+  <circle cx="58" cy="68" r="11" fill="#3fb950"/>
+  <circle cx="122" cy="56" r="11" fill="#46bd63"/>
+  <circle cx="30" cy="88" r="9" fill="#56d364"/>
+  <circle cx="150" cy="80" r="9" fill="#56d364"/>
+  <g fill="#6e7681" font-family="ui-rounded, 'SF Pro Rounded', 'Segoe UI', system-ui, sans-serif" font-weight="800">
+    <text x="112" y="30" font-size="22">z</text>
+    <text x="130" y="15" font-size="15">z</text>
+  </g>
+  <text x="196" y="108" fill="#f0f6fc" font-family="ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace" font-size="66" font-weight="700" letter-spacing="-1">lazy<tspan fill="#2da44e">-</tspan>tree</text>
+  <text x="199" y="144" fill="#9198a1" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="19">many worktrees, one project's worth of disk</text>
+</svg>
