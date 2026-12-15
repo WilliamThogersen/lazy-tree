@@ -19,39 +19,126 @@
 
 <p align="center"><img src="docs/media/worktrees.gif" alt="Three worktrees, each with its own database, in seconds" width="820"></p>
 
-## Why
+## The problem
 
-A git worktree is a second checkout of the code. Everything else (`vendor/`, `node_modules/`, the database,
-`.env.local`, media) knows nothing about git, so every tool copies it. On a production Shopware 6 shop that looks like
-this:
+A git worktree is a second checkout of the code. Everything around the code knows nothing about git: `vendor/`,
+`node_modules/`, the database, `.env`, media, Redis, search. So every tool copies all of it, for every worktree.
+Ten AI agents on ten worktrees of one shop means ten 14 GB databases, ten `vendor/` folders and ten sets of
+containers, most of them doing nothing.
 
-| Per extra worktree | Without lazy-tree | With lazy-tree |
-|---|---|---|
-| Database on disk | 14.3 GB (488 tables) | **about 113 MB** of changed pages, on a shared 0.38 GB seed |
-| Time to a working database | a full import | **under 4 s** |
-| Database RAM, idle | a full DDEV `db` container | **about 128 MB**, 0.3 % CPU |
-| `vendor/`, `node_modules/` | full copy per checkout | **one copy per lockfile**, cloned copy-on-write |
-| DDEV name and URLs | collide with the primary | `shop-feature-a.ddev.site`, one per storefront domain |
+## The idea
 
-Measured on Kiri (Docker on macOS) with MySQL 8.0. The seed was built from the shop's mydumper image in 23 s.
-Since then a worktree database is ready in about 0.2 s with `spare = true` (105x faster than a full import), and
-uses about 87 MiB of RAM, or none once `lazy-tree idle` has stopped it. How close that is to the floor,
-and reads and writes against plain Docker: [`docs/benchmarks.md`](docs/benchmarks.md).
+lazy-tree treats every worktree as a small difference from one shared starting point, and does as little as it can.
 
-## How
+1. **Build the expensive thing once.** The database is loaded from the project's dump one time, trimmed (orders,
+   carts and logs come along as empty tables) and frozen as a Docker image: the *seed*.
+2. **Give every worktree a copy that costs only its changes.** Each worktree runs its own server on top of the seed.
+   Docker's copy-on-write layer holds only what that worktree writes, so a migration or a test order never reaches
+   another worktree, and an untouched copy costs almost nothing.
+3. **Start before anyone asks.** One ready server per seed waits (the *spare*). A new worktree renames it to its own
+   and is done; a new spare starts in the background.
+4. **Stop what nobody uses.** A worktree whose database has been quiet for 20 minutes is stopped. Its data stays; it
+   is back in 0.2 s when the next command needs it.
+5. **Share what is identical.** `vendor/` and `node_modules/` are stored once per lockfile and cloned copy-on-write.
+   Media is linked.
+
+It works with any Docker image that keeps its state in a directory (MySQL, Postgres, Redis and others), with or
+without DDEV, on every Docker runtime: it needs image layers, nothing else.
+
+## How it works
 
 <p align="center"><img src="docs/media/how.svg" alt="seed image, copy-on-write layers per worktree" width="760"></p>
 
-1. **Seed once.** lazy-tree loads the project's dump into a scratch server. Orders, carts, logs and queues come
-   along as structure only. The server shuts down cleanly and its datadir is frozen as a Docker image.
-2. **Layer per worktree.** Each worktree runs its own `mysqld` on that image. Docker's copy-on-write layer holds
-   only what the worktree changes. Migrations and test orders stay in their worktree.
-3. **Share the rest.** Dependencies are stored once per lockfile hash and cloned copy-on-write into each checkout.
-   Media is linked. The primary's redis, RabbitMQ and search are shared, with a database pair, a vhost or an index
-   prefix per worktree.
+What happens when an agent creates `feature-a` and runs `ddev start` (or `lazy-tree up`). Step times are from a
+traced run:
 
-The layer trick works on every Docker runtime, because it only needs image layers. It does not need reflinks, btrfs
-or a privileged container: Kiri, OrbStack, Docker Desktop, Linux and WSL2 all work.
+| Step | What lazy-tree does | Time |
+|---|---|---|
+| 1 | Reads `.lazy-tree.toml`, asks git where the checkout and its primary are (two calls, cached) | 38 ms |
+| 2 | Checks the worktree has no database yet and works out the seed tag from the dump image and the config; builds the seed only if that tag is new | 35 ms |
+| 3 | Renames the waiting spare to `lt-shop-feature-a-db` | 18 ms |
+| 4 | Starts the next spare and checks the database answers, at the same time | 58 ms |
+| 5 | Writes `DATABASE_URL` and DDEV's config for the worktree (own name, own hostnames), and starts and exits the process | the rest |
+| | **Total, p50 over 20 new worktrees** | **199 ms** |
+
+Later, `lazy-tree idle` stops the database if the worktree goes quiet, `ddev start` brings it back, and
+`lazy-tree prune` removes it once the worktree is deleted.
+
+## Proof
+
+Every number below was measured on one machine (Apple Silicon, Kiri, MySQL 8.0) and can be repeated with the scripts
+in `bench/`. Where 100x is impossible, the floor is shown with the reason. The full method is in
+[`docs/benchmarks.md`](docs/benchmarks.md).
+
+### On a production Shopware 6 shop (488 tables)
+
+| Per extra worktree | Without lazy-tree | With lazy-tree | Better by |
+|---|---|---|---|
+| Database on disk | 14.3 GB | 113 MB on a shared 0.38 GB seed | **127x** |
+| `vendor/`, `node_modules/` | a full copy | one copy per lockfile | |
+| DDEV name and URLs | collide with the primary | `shop-feature-a.ddev.site`, one per storefront | |
+
+Seed built from the shop's mydumper image in 23 s. Measured before the tuning below, which took the per-worktree
+disk from 106 MB to 93 MB on the test shop.
+
+### Speed: a new worktree database
+
+Test shop: 150k products, 300k customers, 1M orders, 3M order lines, a 139 MB dump.
+
+| | Time to a ready database | Spread (stdev) |
+|---|---|---|
+| Without lazy-tree: import the dump per worktree | 20.9 s | |
+| lazy-tree 0.1.0 | 2.7 s | |
+| Fewer and faster child processes | 0.73 s | 110 ms |
+| **With the spare** | **0.199 s** p50, 0.237 s p95 | **23 ms** |
+| | **105x faster than an import** | **5x steadier** |
+
+Floor: `docker run` plus `mysqld` starting takes 0.48 s, so starting a server per worktree can never reach 100x.
+The spare moves that start out of the way. What is left is nine child processes of 18 to 58 ms each.
+
+### Disk, RAM and I/O per worktree
+
+| | Without lazy-tree | With lazy-tree | Floor |
+|---|---|---|---|
+| Disk, test shop | 1417 MB | 93 MB (**15x**) | 93 MB: files `mysqld` rewrites on every start |
+| Disk, Postgres test table | 93 MB full copy | 19 MB | |
+| RAM, active MySQL | 56 to 122 MiB (DDEV's `db`) | 87 MiB | a running `mysqld`; 100x less is impossible |
+| RAM, idle worktree | 56 to 122 MiB, always on | **0** after `lazy-tree idle` | |
+| Reads and writes | named volume | within 7 % | same disk, same speed |
+| First write to a table | | 3.5 to 6 s per GB, once | the file is copied into the layer |
+
+Why 93 MB is the floor here: Kiri's VM kernel has ext2/3/4, vfat, fuse and erofs, and nothing that can clone blocks
+(no btrfs, no XFS, also not from a privileged container; tested). Docker copies a whole file the first time it is
+written, and `mysqld` writes its data dictionary (31 MB), undo logs (2 x 16 MB), temporary tablespace (12 MB),
+system tablespace (9 MB, shrunk from 72 MB) and redo log (8 MB, from 16 MB) on every start. On OrbStack (btrfs) the
+copy is a block clone instead; not measured yet.
+
+The buffer pool went from 128 MB to 32 MB: within 10 % of the speed, 66 MiB less RAM per worktree, because the seed's
+pages are already in the page cache every worktree shares.
+
+### lazy-tree itself
+
+| | |
+|---|---|
+| Between runs | 0 RAM, 0 CPU: it is a command, not a daemon |
+| While it runs | 3.4 MB peak |
+| Binary | 1.6 MB (LTO, one codegen unit, stripped) |
+| `idle --watch` | one check a minute, asleep in between |
+
+### Versatility
+
+| | lazy-tree 0.1.0 | Now |
+|---|---|---|
+| Databases and services | MySQL, in DDEV | MySQL, Postgres, Redis, any image with its state in a directory |
+| Without DDEV | no | `lazy-tree up` |
+| In DDEV | MySQL only | any service, replacing DDEV's own `db`, `redis` and others |
+| Idle worktrees | keep running | stopped, started on demand |
+| Linux | glibc 2.39 and newer | any distribution (static binary) |
+
+### Not touched
+
+The 696 checks of the bash plugin lazy-tree replaces were not changed for any of this, and pass on macOS and Linux
+on every push.
 
 ## Install
 
@@ -200,8 +287,7 @@ agents to move to `image` before a migration, so a schema change never lands in 
 - **Proven rules.** NASA/JPL's "Power of 10", read for a CLI. See [`docs/code-rules.md`](docs/code-rules.md).
 - **Strict lints.** `clippy::pedantic` with zero warnings, no `unsafe`, no `unwrap`, no recursion, and no function
   longer than 60 lines.
-- **Measured against the floor.** Start time, disk, RAM and I/O next to what Docker and MySQL allow at minimum, with
-  the scripts to repeat it. See [`docs/benchmarks.md`](docs/benchmarks.md).
+- **Measured against the floor.** Every claim above comes with the script that repeats it, in `bench/`.
 - **A behaviour contract.** 696 checks from the bash plugin it replaces run against the binary on every push,
   alongside the Rust unit tests.
 
