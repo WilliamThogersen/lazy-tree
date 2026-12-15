@@ -16,6 +16,7 @@ const SYSTEM_TABLESPACE: &str = "--innodb-data-file-path=ibdata1:5M:autoextend";
 const AUTOEXTEND: &str = "--innodb-autoextend-increment=1";
 const REDO_CAPACITY: &str = "8388608";
 const LISTING_CAP: usize = 200_000;
+pub const SPARE_LABEL: &str = "lazy-tree.spare";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -49,6 +50,8 @@ pub struct ImageCfg {
     pub loader_args: Vec<String>,
     #[serde(default = "default_load_timeout")]
     pub load_timeout_minutes: u64,
+    #[serde(default)]
+    pub spare: bool,
 }
 
 fn default_engine() -> String {
@@ -149,11 +152,18 @@ fn repo_file(root: &Path, rel: &str) -> Result<String> {
     fsx::read_capped(&root.join(rel))
 }
 
-pub fn seed_tag(root: &Path, cfg: &ImageCfg) -> Result<String> {
-    let source_id = docker::cmd()
-        .args(["image", "inspect", "--format", "{{.Id}}", &cfg.source])
+fn local_id(image: &str) -> Option<String> {
+    docker::cmd()
+        .args(["image", "inspect", "--format", "{{.Id}}", image])
         .text()
-        .or_else(|_| {
+        .ok()
+        .filter(|id| !id.is_empty())
+}
+
+pub fn seed_tag(root: &Path, cfg: &ImageCfg, known_id: Option<String>) -> Result<String> {
+    let source_id = known_id
+        .ok_or(())
+        .or_else(|()| {
             docker::cmd()
                 .args(["manifest", "inspect", &cfg.source])
                 .text()
@@ -540,11 +550,13 @@ pub fn seed(root: &Path, s: &Settings, rebuild: bool) -> Result<String> {
     let lock_path = crate::registry::path(root, "lazy-tree-image-seed").context("no git dir")?;
     let held = lock::lock_entry(&lock_path, 3600)
         .map_err(|_| anyhow::anyhow!("another seed build of this repo is running; retry"))?;
-    let pulled = !docker::image_exists(&cfg.source);
+    let mut source_id = local_id(&cfg.source);
+    let pulled = source_id.is_none();
     if pulled {
         pull(&cfg.source)?;
+        source_id = local_id(&cfg.source);
     }
-    let tag = seed_tag(root, &cfg)?;
+    let tag = seed_tag(root, &cfg, source_id)?;
     if docker::image_exists(&tag) && !rebuild {
         if pulled {
             let _ = docker::run(&["rmi", &cfg.source]);
@@ -573,6 +585,109 @@ pub fn ensure_network() {
     }
 }
 
+fn run_db(name: &str, image: &str, cfg: &ImageCfg, label: &str) -> Result<()> {
+    docker::cmd()
+        .args([
+            "run",
+            "-d",
+            "--name",
+            name,
+            "--network",
+            "ddev_default",
+            "-p",
+            "127.0.0.1::3306",
+            "--cpus",
+            &cfg.cpus,
+        ])
+        .args(["--label", label, image, "mysqld"])
+        .args(server_flags(&cfg.buffer_pool))
+        .check()
+        .with_context(|| format!("could not start {name}"))
+}
+
+pub fn spare_name(image: &str) -> String {
+    format!("lt-spare-{}", image.replace(['/', ':'], "-"))
+}
+
+pub fn claims_file() -> std::path::PathBuf {
+    std::env::var("WTO_STORE_ROOT")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .map_or_else(
+            crate::settings::default_store_root,
+            std::path::PathBuf::from,
+        )
+        .join("image-claims.tsv")
+}
+
+fn claim_spare(root: &Path, name: &str, image: &str) -> bool {
+    if !docker::ok(&["rename", &spare_name(image), name]) {
+        return false;
+    }
+    let file = claims_file();
+    crate::registry::drop_where(&file, 0, name);
+    crate::registry::append(&file, &[name, &root.display().to_string()]);
+    true
+}
+
+fn refill_spare(image: &str, cfg: &ImageCfg) {
+    let label = format!("{SPARE_LABEL}={image}");
+    let _ = run_db(&spare_name(image), image, cfg, &label);
+}
+
+fn drop_old_spares(root: &Path, keep: &str) {
+    let prefix = format!("lazy-tree/{}-seed:", project(root));
+    let label = format!("label={SPARE_LABEL}");
+    let format = format!("{{{{.Names}}}}\t{{{{.Label \"{SPARE_LABEL}\"}}}}");
+    let rows = docker::text(&["ps", "-a", "--filter", &label, "--format", &format]);
+    for (name, image) in rows.lines().filter_map(|l| l.split_once('\t')) {
+        if image.starts_with(&prefix) && image != keep && name == spare_name(image) {
+            let _ = docker::run(&["rm", "-f", "-v", name]);
+        }
+    }
+}
+
+fn current_tag(root: &Path, cfg: &ImageCfg) -> Option<String> {
+    let id = local_id(&cfg.source)?;
+    seed_tag(root, cfg, Some(id)).ok()
+}
+
+fn ready_now(name: &str) -> bool {
+    mysql_root(name, "mysql", "SELECT 1").is_ok()
+}
+
+fn take_spare(root: &Path, cfg: &ImageCfg, name: &str) -> Result<bool> {
+    let Some(tag) = current_tag(root, cfg) else {
+        return Ok(false);
+    };
+    if !claim_spare(root, name, &tag) {
+        return Ok(false);
+    }
+    out::log(&format!("db: {name} took over the warm spare on {tag}"));
+    let ready = std::thread::scope(|scope| {
+        scope.spawn(|| refill_spare(&tag, cfg));
+        ready_now(name)
+    });
+    if !ready {
+        let _ = docker::start(name);
+        wait_ready(name, 120)?;
+    }
+    Ok(true)
+}
+
+fn fresh_container(root: &Path, s: &Settings, cfg: &ImageCfg, name: &str) -> Result<()> {
+    let image = seed(root, s, false)?;
+    ensure_network();
+    let label = format!("lazy-tree.worktree={}", root.display());
+    run_db(name, &image, cfg, &label)?;
+    out::log(&format!("db: {name} is a copy-on-write layer on {image}"));
+    if cfg.spare && !docker::exists(&spare_name(&image)) {
+        drop_old_spares(root, &image);
+        refill_spare(&image, cfg);
+    }
+    wait_ready(name, 120)
+}
+
 pub fn up(root: &Path, s: &Settings, fresh: bool) -> Result<String> {
     let cfg = config(s)?;
     let name = container(root);
@@ -583,30 +698,10 @@ pub fn up(root: &Path, s: &Settings, fresh: bool) -> Result<String> {
         if !docker::running(&name) && !docker::start(&name) {
             bail!("could not start {name}");
         }
-    } else {
-        let image = seed(root, s, false)?;
-        ensure_network();
-        let label = format!("lazy-tree.worktree={}", root.display());
-        docker::cmd()
-            .args([
-                "run",
-                "-d",
-                "--name",
-                &name,
-                "--network",
-                "ddev_default",
-                "-p",
-                "127.0.0.1::3306",
-                "--cpus",
-                &cfg.cpus,
-            ])
-            .args(["--label", &label, &image, "mysqld"])
-            .args(server_flags(&cfg.buffer_pool))
-            .check()
-            .with_context(|| format!("could not start {name}"))?;
-        out::log(&format!("db: {name} is a copy-on-write layer on {image}"));
+        wait_ready(&name, 120)?;
+    } else if !(cfg.spare && take_spare(root, &cfg, &name)?) {
+        fresh_container(root, s, &cfg, &name)?;
     }
-    wait_ready(&name, 120)?;
     Ok(name)
 }
 

@@ -34,7 +34,8 @@ this:
 | DDEV name and URLs | collide with the primary | `shop-feature-a.ddev.site`, one per storefront domain |
 
 Measured on Kiri (Docker on macOS) with MySQL 8.0. The seed was built from the shop's mydumper image in 23 s.
-Since then a worktree database starts in about 0.7 s and uses about 87 MiB of RAM. How close that is to the floor,
+Since then a worktree database is ready in about 0.2 s with `spare = true` (105x faster than a full import), and
+uses about 87 MiB of RAM, or none once `lazy-tree idle` has stopped it. How close that is to the floor,
 and reads and writes against plain Docker: [`docs/benchmarks.md`](docs/benchmarks.md).
 
 ## How

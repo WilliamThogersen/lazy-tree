@@ -499,7 +499,36 @@ fn image_dbs(o: Opts) {
             &format!("{done}its worktree {path} is gone"),
         );
     }
+    claimed_spares(o);
     seed_images(o);
+}
+
+fn claimed_spares(o: Opts) {
+    let file = crate::imagedb::claims_file();
+    let label = format!("label={}", crate::imagedb::SPARE_LABEL);
+    let names = docker::text(&["ps", "-a", "--filter", &label, "--format", "{{.Names}}"]);
+    for name in fsx::lines(&names) {
+        let Some(claim) = crate::registry::first_where(&file, 0, name) else {
+            continue;
+        };
+        let path = crate::registry::field(&claim, 1);
+        if path.is_empty() || Path::new(&path).is_dir() {
+            continue;
+        }
+        if o.apply {
+            if !docker::ok(&["rm", "-f", "-v", name]) {
+                row("keep", name, "could not remove");
+                continue;
+            }
+            crate::registry::drop_where(&file, 0, name);
+        }
+        let done = if o.apply { "removed, " } else { "" };
+        row(
+            "image-db",
+            name,
+            &format!("{done}its worktree {path} is gone"),
+        );
+    }
 }
 
 fn seed_images(o: Opts) {

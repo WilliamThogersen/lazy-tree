@@ -100,6 +100,7 @@ layer.
 | `post_seed_files` | `[]` | Repo SQL files run once on the seed, e.g. local domains |
 | `loader_args` | `["--skip-triggers", "--skip-post"]` | Extra `myloader` arguments |
 | `load_timeout_minutes` | `90` | The load is stopped after this long |
+| `spare` | `false` | Keep one ready database per seed. A new worktree takes it over in about 0.2 s instead of starting `mysqld`, and a new spare starts at once. Costs one idle database (about 87 MiB) per seed |
 
 The seed is rebuilt only when its inputs change: the source image, this section,
 the skip file or the post-seed files.

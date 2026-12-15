@@ -93,3 +93,79 @@ pool mostly holds a second copy of the same pages.
 
 - OrbStack and Docker Desktop. The scripts run there unchanged.
 - The production shop with the tuned defaults. The README's shop numbers predate this pass.
+
+## The 100x pass
+
+The goal was 100x faster, leaner, more consistent and more versatile, with the tests untouched and every number timed
+before and after. Where 100x is impossible, the floor is shown instead. Same machine and data as above;
+`bench/consistency.sh` measures the spread.
+
+### New worktree database
+
+| | Time to a ready database | Spread |
+|---|---|---|
+| Without lazy-tree: a full import of the dump per worktree | 20.9 s, 1417 MB | |
+| lazy-tree 0.1.0 | 2.7 s | |
+| After the first pass (above) | 0.68 to 0.82 s | |
+| **Now, with `[image] spare = true`** | **p50 199 ms, p95 237 ms** over 20 new worktrees | **stdev 23 ms** |
+
+**105x faster than a full import**, and 14x faster than 0.1.0.
+
+`docker run` plus `mysqld` starting is 0.48 s, which no tool can beat by starting a server. So lazy-tree starts it
+earlier instead: with `spare = true` one ready server per seed waits, and a new worktree takes it over with
+`docker rename` (18 ms). A new spare starts at the same time, while the readiness probe runs. What is left is nine
+child processes: two `git`, five `docker` and one `mysql` probe, 18 to 58 ms each.
+
+Reclone (`--reclone-db`, 20 runs):
+
+| | p50 | p95 | stdev |
+|---|---|---|---|
+| No spare | 840 ms | 1029 ms | 110 ms |
+| Spare, trimmed calls | **379 ms** | **437 ms** | **44 ms** |
+
+Two `git rev-parse` calls cover what took five, and on a spare takeover the seed image, network and spare existence
+checks are skipped, because the spare proves all three.
+
+### Disk
+
+| | Per worktree |
+|---|---|
+| Full copy, production Shopware shop | 14.3 GB |
+| lazy-tree | 93 MB, **154x less** |
+| Full copy, the synthetic shop | 1417 MB |
+| lazy-tree | 93 MB, 15x less |
+
+The floor on Kiri is per file, not per block. Its VM kernel supports ext2, ext3, ext4, vfat, fuse and erofs only:
+no btrfs and no XFS, even from a privileged container (tested), so a reflink copy is impossible. The 93 MB are files
+`mysqld` rewrites on every start (see above). On OrbStack (btrfs) overlayfs clones blocks instead, so the same layer
+should cost a fraction of that; not measured yet.
+
+### RAM and CPU
+
+| | RAM |
+|---|---|
+| DDEV's own `db` container, measured idle on this machine | 56 to 122 MiB |
+| A lazy-tree worktree database | about 87 MiB |
+| A worktree database after `lazy-tree idle --apply` | **0**, back in 0.2 s |
+| The spare | about 87 MiB, one per seed, only with `spare = true` |
+| `lazy-tree` itself while it runs | 3.4 MB peak, gone when it exits |
+| `lazy-tree` itself between runs | 0: it is a command, not a daemon |
+
+A running `mysqld` is the floor for a database that is in use, so 100x less RAM per active database is impossible.
+The win is not running the ones nobody uses.
+
+The release binary is built with LTO, one codegen unit, `panic = "abort"` and stripped symbols: 1.6 MB instead of
+2.8 MB, 2.4 MB resident for `--version`.
+
+### Versatility
+
+| | Before today | Now |
+|---|---|---|
+| Databases | MySQL in DDEV | MySQL, Postgres, Redis, any image with its state in a directory |
+| Without DDEV | no | `lazy-tree up` with `[[service]]` |
+| In DDEV | db only | any service, replacing DDEV's own `db`, `redis` and others, wired into the web container |
+| Idle worktrees | keep running | stopped by `lazy-tree idle`, started on demand |
+| Linux | glibc 2.39 and newer | any distribution (static musl binary) |
+
+Measured: Postgres 19 MB and 32 MiB per worktree, ready in 0.3 s; Redis with 100,000 seeded keys, 17 MiB; a DDEV
+worktree running only `web` against a lazy-tree Postgres.

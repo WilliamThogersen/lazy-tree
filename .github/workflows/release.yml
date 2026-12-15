@@ -74,7 +74,7 @@ jobs:
           rustup target add "$TARGET"
           cargo build --release --locked --target "$TARGET"
           bin="target/$TARGET/release/lazy-tree"
-          file "$bin" | grep -q 'statically linked'
+          file "$bin" | grep -Eq 'static(ally|-pie) linked'
           "$bin" --version
           docker run --rm -v "$PWD/$bin:/lazy-tree:ro" mirror.gcr.io/library/debian:bullseye-slim /lazy-tree --version
           mkdir dist

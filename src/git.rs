@@ -14,9 +14,41 @@ thread_local! {
     static REV_PARSE: RefCell<HashMap<RevParseKey, Option<String>>> = RefCell::new(HashMap::new());
 }
 
+const BATCH: [&str; 4] = [
+    "--show-toplevel",
+    "--git-dir",
+    "--git-common-dir",
+    "--absolute-git-dir",
+];
+
+fn prime(dir: &Path) -> bool {
+    let Ok(out) = git(dir).arg("rev-parse").args(BATCH).run() else {
+        return false;
+    };
+    let text = out.text();
+    let lines: Vec<&str> = text.lines().collect();
+    if !out.ok() || lines.len() != BATCH.len() {
+        return false;
+    }
+    REV_PARSE.with(|m| {
+        let mut m = m.borrow_mut();
+        for (flag, line) in BATCH.iter().zip(lines) {
+            m.insert((dir.to_path_buf(), *flag), Some(line.to_string()));
+        }
+    });
+    true
+}
+
 fn rev_parse(dir: &Path, flag: &'static str) -> Option<String> {
     let key = (dir.to_path_buf(), flag);
-    if let Some(hit) = REV_PARSE.with(|m| m.borrow().get(&key).cloned()) {
+    let cached = || REV_PARSE.with(|m| m.borrow().get(&key).cloned());
+    if let Some(hit) = cached() {
+        return hit;
+    }
+    if BATCH.contains(&flag)
+        && prime(dir)
+        && let Some(hit) = cached()
+    {
         return hit;
     }
     let value = git(dir)

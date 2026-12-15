@@ -1,6 +1,6 @@
 [package]
 name = "lazy-tree"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 description = "Many cheap git worktrees of one project: shared deps, and a database or service per worktree that costs only what it changes. DDEV optional"
 license = "MIT"
@@ -21,6 +21,10 @@ xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 
 [profile.release]
 overflow-checks = true
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
 
 [lints.rust]
 unsafe_code = "forbid"
