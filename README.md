@@ -1,0 +1,126 @@
+<h1 align="center">lazy-tree</h1>
+
+<p align="center">
+  <b>Ten agents, ten git worktrees, one DDEV project, and one database's worth of disk.</b><br>
+  Every worktree gets its own DDEV name, its own hostnames, its own database and the primary's dependencies, and pays
+  only for what it changes.
+</p>
+
+<p align="center">
+  <a href="https://github.com/WilliamThogersen/lazy-tree/actions/workflows/ci.yml"><img alt="ci" src="https://github.com/WilliamThogersen/lazy-tree/actions/workflows/ci.yml/badge.svg"></a>
+  <img alt="license" src="https://img.shields.io/badge/license-MIT-blue">
+  <img alt="platforms" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20WSL2-lightgrey">
+</p>
+
+<p align="center"><img src="docs/media/worktrees.gif" alt="Three worktrees, each with its own database, in seconds" width="820"></p>
+
+## Why
+
+A git worktree is a second checkout of the code. Everything else (`vendor/`, `node_modules/`, the database,
+`.env.local`, media) knows nothing about git, so every tool copies it. On a production Shopware 6 shop that looks like
+this:
+
+| Per extra worktree | Without lazy-tree | With lazy-tree |
+|---|---|---|
+| Database on disk | 14.3 GB (488 tables) | **about 113 MB** of changed pages, on a shared 0.38 GB seed |
+| Time to a working database | a full import | **under 4 s** |
+| Database RAM, idle | a full DDEV `db` container | **about 128 MB**, 0.3 % CPU |
+| `vendor/`, `node_modules/` | full copy per checkout | **one copy per lockfile**, cloned copy-on-write |
+| DDEV name and URLs | collide with the primary | `shop-feature-a.ddev.site`, one per storefront domain |
+
+Measured on Kiri (Docker on macOS) with MySQL 8.0. The seed was built from the shop's mydumper image in 23 s.
+
+## How
+
+<p align="center"><img src="docs/media/how.svg" alt="seed image, copy-on-write layers per worktree" width="760"></p>
+
+1. **Seed once.** lazy-tree loads the project's dump into a scratch server. Orders, carts, logs and queues come
+   along as structure only. The server shuts down cleanly and its datadir is frozen as a Docker image.
+2. **Layer per worktree.** Each worktree runs its own `mysqld` on that image. Docker's copy-on-write layer holds
+   only what the worktree changes. Migrations and test orders stay in their worktree.
+3. **Share the rest.** Dependencies are stored once per lockfile hash and cloned copy-on-write into each checkout.
+   Media is linked. The primary's redis, RabbitMQ and search are shared, with a database pair, a vhost or an index
+   prefix per worktree.
+
+The layer trick works on every Docker runtime, because it only needs image layers. It does not need reflinks, btrfs
+or a privileged container: Kiri, OrbStack, Docker Desktop, Linux and WSL2 all work.
+
+## Install
+
+```sh
+brew install WilliamThogersen/tap/lazy-tree
+```
+
+Or from source: `cargo install --git https://github.com/WilliamThogersen/lazy-tree`.
+
+## Use
+
+Commit one file at the repo root, `.lazy-tree.toml`:
+
+```toml
+[deps]
+share = true
+dirs = ["vendor:composer.lock", "node_modules:package-lock.json"]
+
+[files]
+copy = [".env.local"]
+link = ["public/media"]
+
+[db]
+mode = "image"
+env_file = ".env.local"
+env_style = "url"
+
+[image]
+source = "registry.example.com/shop:db-mydumper"
+schema_only = ["order*", "cart", "log_entry", "messenger_messages"]
+```
+
+Then, in any worktree:
+
+```sh
+lazy-tree ddev apply      # what the Claude Code hook runs before every ddev start
+ddev start
+```
+
+<p align="center"><img src="docs/media/db.gif" alt="A migration in one worktree, a fresh database in another" width="820"></p>
+
+| Command | Does |
+|---|---|
+| `lazy-tree init` | Write `.lazy-tree.toml`, or convert a `ddev-worktree-optimizer` config |
+| `lazy-tree ddev apply [--db-mode M]` | Prepare a checkout: name, hostnames, deps, files, database, services |
+| `lazy-tree status [--json]` | Every checkout with its database, state and port |
+| `lazy-tree db cli\|dump\|import\|reclone\|reseed\|port` | The checkout's database |
+| `lazy-tree prune [--apply]` | What removed worktrees left behind: containers, volumes, seeds, store entries |
+| `lazy-tree measure`, `lazy-tree doctor` | Sizes, copy-on-write support, the best mode for this machine |
+
+Every key is documented in [`docs/config.md`](docs/config.md).
+
+### Database modes
+
+| Mode | Each linked worktree gets | Extra disk | A migration |
+|---|---|---|---|
+| `image` | its own `mysqld` on the shared seed image | only what it changes | stays in the worktree |
+| `primary-ddev` | the primary checkout's own DDEV database | none | hits every worktree |
+| `clone` | a copy-on-write clone of the primary's volume | only what it changes, with reflinks | stays in the worktree |
+| `isolated`, `primary` | a database in one shared container | full copy, or none | private, or shared |
+| `off` | DDEV's own database container | full copy | stays in the worktree |
+
+## With AI agents
+
+The bundled Claude Code plugin (`plugin/`) runs `lazy-tree hook` before every `ddev start`, `ddev restart` and
+`ddev config` an agent runs, so a fresh worktree is ready without anyone remembering a setup step. Its skill tells
+agents to move to `image` before a migration, so a schema change never lands in a database other worktrees use.
+
+## Built to a standard
+
+- **No surprises.** Every child process has a timeout, and everything read from outside has a size cap.
+- **Proven rules.** NASA/JPL's "Power of 10", read for a CLI. See [`docs/code-rules.md`](docs/code-rules.md).
+- **Strict lints.** `clippy::pedantic` with zero warnings, no `unsafe`, no `unwrap`, no recursion, and no function
+  longer than 60 lines.
+- **A behaviour contract.** 696 checks from the bash plugin it replaces run against the binary on every push,
+  alongside the Rust unit tests.
+
+## License
+
+MIT

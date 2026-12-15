@@ -1,0 +1,65 @@
+# lazy-tree
+
+Rust CLI that makes many git worktrees of one DDEV project cheap: own DDEV names and
+hostnames, shared dependency dirs per lockfile, and a database per worktree that costs
+only what the worktree changes. It replaces the bash plugin `ddev-worktree-optimizer`
+1.15.0, which is kept under `legacy/` as the reference.
+
+- Config reference: `docs/config.md`
+- Coding rules: `docs/code-rules.md`
+- Design and measurements: `DESIGN.md`
+
+## Checks
+
+`scripts/check.sh` runs everything and must pass before a change is done:
+
+1. `cargo fmt --check`
+2. `cargo clippy --all-targets -- -D warnings`
+3. `cargo test`
+4. `scripts/check-no-comments.sh`
+5. `tests/legacy/run.sh`
+
+`tests/legacy/run.sh` runs the plugin's own suites (`test.sh`, `test-prune.sh`, 696
+checks) against the binary through thin shims (`apply.sh` -> `lazy-tree ddev apply`
+and so on). They are the behaviour contract.
+
+- Change `tests/legacy/*.sh` only where lazy-tree deliberately differs. Record each
+  difference below.
+- `legacy/scripts/` is the untouched reference and is never edited.
+
+## Deliberate differences from the bash plugin
+
+- Messages name `lazy-tree db ...` instead of `hub-db ...`. The test copies match the
+  new wording.
+- A linked worktree of a repo that has not opted in gets the same defaults as an
+  opted-in repo, minus shared deps and the shared database. Bash got the same through
+  `wto_load_config` setting defaults before it failed.
+- `.ddev/worktree-optimizer.env` is parsed, never sourced. Only `KEY=value` lines
+  count, with shell quoting and `$HOME`. Nothing in the file runs.
+- Generated files carry no header comment, because of the no-comments rule. The file
+  names (`docker-compose.zz-worktree-*.yaml`, `config.worktree-optimizer.local.yaml`)
+  say where they come from.
+- An `additional_fqdns` entry whose first label is not the project name gets its own
+  worktree hostname (`<slug>-<label>.<tld>`). Bash mapped every fqdn to the main
+  worktree host, which left multi-storefront shops with one reachable storefront.
+- `.lazy-tree.toml` rejects unknown keys. The prune toggles are environment variables
+  only, because they belong to the machine, not the repo.
+- `docker::text` keeps stdout when docker exits non-zero, like `$(docker ...)` in bash.
+  List commands print what they found and still exit 1.
+- New database mode `image` (`src/imagedb.rs`). New prune pass for its containers and
+  for replaced seed images (`LAZY_TREE_PRUNE_IMAGE_DBS`).
+- Shopware theme hashes are computed in Rust (xxh3-128 and md5), with no PHP
+  container call.
+- Every child process has a timeout (`src/proc.rs`). `myloader` used to hang forever
+  on a dump it could not read.
+
+## Why some results are dropped
+
+The only way a `Result` is discarded is `let _ =`, and only for these:
+
+- Writes to generated helper files whose absence the next run repairs, such as the host
+  map, registries and the hook config.
+- Best-effort cleanup: removing a temporary container, volume, file or lock directory.
+  A failure leaves something for `lazy-tree prune` and never breaks the run.
+- `docker start` or `rm` on a container that is checked again right after.
+- `write!` into a `String`, which cannot fail.

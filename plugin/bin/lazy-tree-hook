@@ -1,0 +1,8 @@
+#!/bin/sh
+for candidate in "${LAZY_TREE_BIN:-}" "$(command -v lazy-tree 2>/dev/null)" "$HOME/.cargo/bin/lazy-tree"; do
+  if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+    exec "$candidate" hook
+  fi
+done
+echo "lazy-tree: binary not found, worktree not prepared. Install it with: cargo install --path <lazy-tree checkout>" >&2
+exit 0

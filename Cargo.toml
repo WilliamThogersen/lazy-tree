@@ -1,0 +1,44 @@
+[package]
+name = "lazy-tree"
+version = "0.1.0"
+edition = "2024"
+description = "Many cheap git worktrees of one DDEV project: own names, shared deps, a database per worktree that costs only what it changes"
+license = "MIT"
+repository = "https://github.com/WilliamThogersen/lazy-tree"
+readme = "README.md"
+keywords = ["ddev", "git-worktree", "docker", "mysql", "copy-on-write"]
+categories = ["command-line-utilities", "development-tools"]
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+md-5 = "0.11.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+toml = "1.2.3"
+xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
+
+[profile.release]
+overflow-checks = true
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+exit = "warn"
+expect_used = "warn"
+indexing_slicing = "warn"
+infinite_loop = "warn"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+panic = "warn"
+print_stderr = "warn"
+print_stdout = "warn"
+todo = "warn"
+unimplemented = "warn"
+unreachable = "warn"
+unwrap_used = "warn"

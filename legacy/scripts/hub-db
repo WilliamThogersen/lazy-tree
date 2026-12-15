@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+# hub-db — database helper for checkouts that use the shared database
+# container.
+#
+# This checkout's own db container stays up, but idle — the app's data lives
+# on the shared container instead. `ddev import-db`, `ddev export-db`,
+# `ddev mysql` and `ddev snapshot` all talk to the idle local one, so this
+# replaces them with commands that reach the shared database.
+#
+#   hub-db list                 every database in the shared container
+#   hub-db name                 the database this checkout uses
+#   hub-db cli [args...]        an interactive mysql client on this database
+#   hub-db import <file[.gz]>   replace this database from a dump
+#   hub-db dump [file[.gz]]     write a dump of this database
+#   hub-db copy <from-db>       replace this database with a copy of another
+#   hub-db drop                 drop this database (it is recreated on start)
+#   hub-db seed-from <checkout> copy the database of another checkout
+#   hub-db domains              worktree sales channel domains (primary-ddev)
+#   hub-db domains prune        remove those of worktrees that no longer exist
+#   hub-db reclone              clone mode: a fresh clone of the primary's db
+#                               (from the seed with WTO_DB_CLONE_SCHEMA_ONLY)
+#   hub-db reseed               rebuild the repo's seed (WTO_DB_CLONE_SCHEMA_ONLY)
+#   hub-db search [list|drop]   Magento clone on the primary's search: this
+#                               worktree's indices (<prefix>_*), or delete them
+#
+# In primary-ddev mode "the shared container" is the primary checkout's own
+# DDEV db container, and the database is DDEV's "db". In clone mode it is
+# this worktree's own DDEV db container, holding the clone.
+#
+# Run it from inside a checkout, or pass -C <dir>.
+set -euo pipefail
+
+WTO_HOME="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=lib.sh
+. "$WTO_HOME/lib.sh"
+
+dir="$PWD"
+if [ "${1:-}" = "-C" ]; then dir="$2"; shift 2; fi
+
+root="$(wto_repo_root "$dir")"
+[ -n "$root" ] || wto_die "not inside a git checkout: $dir"
+# apply.sh leaves a checkout wexo-cli worktree manages alone, so its database
+# is not this plugin's to touch (and `reclone` would report a clone apply.sh
+# never made).
+[ ! -f "$root/.ddev/config.wexo-worktree.local.yaml" ] \
+  || wto_die "$root is managed by wexo-cli worktree: use \`wexo-cli wt up --db clone\` or \`--db shared\` for its database"
+wto_load_config "$root" || wto_die "this repo has no .ddev/worktree-optimizer.env"
+
+# reseed works from any checkout of a repo that sets WTO_DB_CLONE_SCHEMA_ONLY,
+# whatever mode this one runs in: the seed belongs to the repo.
+if [ "${1:-}" = "reseed" ]; then
+  wto_seed_enabled || wto_die "reseed needs WTO_DB_CLONE_SCHEMA_ONLY in .ddev/worktree-optimizer.env; without it clone mode copies the primary's volume and keeps no seed"
+  src="$WTO_SHARED_DB_CONTAINER"
+  if [ -z "$src" ] || [ "$src" = "$(wto_base_name "$root")-shared-db" ]; then src="$(wto_primary_container "$root" db)"; fi
+  img="$(docker container inspect -f '{{.Config.Image}}' "$src" 2>/dev/null)" \
+    || wto_die "the primary's database container $src does not exist; run ddev start in $(wto_primary_root "$root") first"
+  if ! wto_container_running "$src"; then
+    wto_log "starting the primary's database container $src"
+    docker start "$src" >/dev/null || wto_die "could not start $src"
+  fi
+  wto_wait_mysql "$src" || wto_die "database container $src did not become ready"
+  wto_seed_run "$root" "$src" "$img" "asked for (hub-db reseed)"
+  wto_log "worktrees cloned from now on get the new seed; hub-db reclone in a worktree replaces its data with it"
+  exit 0
+fi
+# search works without a database container: the indices live in the
+# primary's search container (lib-magento.sh).
+if [ "${1:-}" = "search" ]; then
+  entry="$(wto_search_entry "$root" "$root")"
+  [ -n "$entry" ] || wto_die "$root has no index prefix of its own on the primary's search (only a Magento clone worktree has one)"
+  IFS=$'\t' read -r _ prefix sc <<EOF
+$entry
+EOF
+  wto_container_running "$sc" || wto_die "the primary's search container $sc is not running"
+  case "${2:-list}" in
+    list) wto_search_indices "$sc" "$prefix" ;;
+    drop)
+      n="$(wto_search_drop "$sc" "$prefix")"
+      wto_log "deleted $n indices named ${prefix}_* from $sc; the next reindex in this worktree writes them again" ;;
+    *) wto_die "usage: hub-db search [list|drop]" ;;
+  esac
+  exit 0
+fi
+[ "${WTO_DB_MODE:-off}" != "off" ] || wto_die "WTO_DB_MODE is off for this repo — there is no shared database"
+
+C="$WTO_SHARED_DB_CONTAINER"
+DB="$(wto_db_name "$root")"
+shared_by_all=0
+case "$WTO_DB_MODE" in primary|primary-ddev) shared_by_all=1 ;; esac
+
+if [ "$WTO_DB_MODE" = "clone" ] && [ "${1:-}" = "reclone" ]; then
+  "$WTO_HOME/apply.sh" --db-mode clone --reclone-db "$root"
+  wto_log "run ddev restart in $root to start on the fresh clone"
+  exit 0
+fi
+if [ "$WTO_DB_MODE" = "clone" ] && wto_is_linked_worktree "$root"; then
+  # The clone is this worktree's own; nothing here is shared.
+  C="$(wto_worktree_db_container "$root")"
+  docker container inspect "$C" >/dev/null 2>&1 || wto_die "$C does not exist; run ddev start in $root first"
+elif [ "$WTO_DB_MODE" = "primary-ddev" ]; then
+  # WTO_SHARED_DB_CONTAINER defaults to the primary's own db container.
+  docker container inspect "$C" >/dev/null 2>&1 \
+    || wto_die "$C does not exist — run ddev start in $(wto_primary_root "$root") first"
+else
+  docker container inspect "$C" >/dev/null 2>&1 || wto_die "container $C does not exist — run apply.sh first"
+fi
+[ "$(docker container inspect -f '{{.State.Running}}' "$C")" = "true" ] || docker start "$C" >/dev/null
+
+my() { docker exec -i "$C" mysql -uroot -proot "$@"; }
+
+# refuse_shared <what> — a primary-mode database belongs to every checkout.
+refuse_shared() {
+  if [ "$shared_by_all" = "1" ] && [ "${HUB_DB_FORCE:-0}" != "1" ]; then
+    wto_die "refusing: WTO_DB_MODE=$WTO_DB_MODE, so $DB is shared by every worktree — $1.
+  Re-run with HUB_DB_FORCE=1 if that is the intent."
+  fi
+}
+
+cmd="${1:-name}"; shift || true
+
+case "$cmd" in
+  name)
+    printf '%s\n' "$DB"
+    ;;
+  list)
+    my -N -e "SHOW DATABASES" | grep -vE '^(mysql|information_schema|performance_schema|sys)$'
+    ;;
+  cli)
+    # -t only when there really is a terminal: `docker exec -it` fails with
+    # "cannot attach stdin to a TTY-enabled container" from a script.
+    if [ -t 0 ] && [ -t 1 ]; then
+      docker exec -it "$C" mysql -uroot -proot "$DB" "$@"
+    else
+      docker exec -i "$C" mysql -uroot -proot "$DB" "$@"
+    fi
+    ;;
+  drop)
+    refuse_shared "dropping it drops it for all of them"
+    my -e "DROP DATABASE IF EXISTS \`$DB\`"
+    wto_log "dropped $DB"
+    ;;
+  import)
+    f="${1:?usage: hub-db import <file[.gz]>}"
+    [ -f "$f" ] || wto_die "no such file: $f"
+    refuse_shared "importing replaces the database every worktree reads"
+    my -e "DROP DATABASE IF EXISTS \`$DB\`; CREATE DATABASE \`$DB\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+    case "$f" in
+      *.gz) gunzip -c "$f" | my "$DB" ;;
+      *)    my "$DB" < "$f" ;;
+    esac
+    wto_log "imported $f into $DB"
+    ;;
+  dump)
+    f="${1:-$DB-$(date -u +%Y%m%d%H%M%S).sql.gz}"
+    docker exec "$C" mysqldump -uroot -proot --single-transaction --no-tablespaces "$DB" | gzip > "$f"
+    wto_log "wrote $f"
+    ;;
+  copy)
+    src="${1:?usage: hub-db copy <from-db>}"
+    refuse_shared "copying over it replaces the database every worktree reads"
+    my -e "DROP DATABASE IF EXISTS \`$DB\`; CREATE DATABASE \`$DB\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+    docker exec "$C" sh -c "mysqldump -uroot -proot --single-transaction --no-tablespaces '$src' | mysql -uroot -proot '$DB'"
+    wto_log "copied $src -> $DB"
+    ;;
+  seed-from)
+    other="${1:?usage: hub-db seed-from <checkout-path>}"
+    oroot="$(wto_repo_root "$other")"
+    [ -n "$oroot" ] || wto_die "not a checkout: $other"
+    src="$(wto_db_name "$oroot")"
+    exec "$0" -C "$root" copy "$src"
+    ;;
+  domains)
+    [ "$WTO_DB_MODE" = "primary-ddev" ] || wto_die "worktree domains only exist in WTO_DB_MODE=primary-ddev (a clone's go with it)"
+    primary="$(wto_primary_root "$root")"
+    hosts="$(wto_sql_domain_hosts | wto_primary_mysql "$C" "$DB" 2>/dev/null | wto_worktree_domain_hosts "$primary")"
+    case "${1:-list}" in
+      list) [ -z "$hosts" ] || printf '%s\n' "$hosts" ;;
+      prune)
+        printf '%s\n' "$hosts" | while read -r h state; do
+          [ "$state" = "stale" ] || continue
+          wto_sql_remove_domains "$h" | wto_primary_mysql "$C" "$DB" 2>/dev/null
+          wto_domain_registry_remove "$primary" "$h"
+          wto_log "removed the sales channel domains of $h"
+        done
+        ;;
+      *) wto_die "usage: hub-db domains [list|prune]" ;;
+    esac
+    ;;
+  reclone)
+    wto_die "reclone only exists in WTO_DB_MODE=clone (this checkout: $WTO_DB_MODE)"
+    ;;
+  *)
+    sed -n '2,31p' "$0" >&2
+    exit 2
+    ;;
+esac

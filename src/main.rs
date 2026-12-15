@@ -1,0 +1,228 @@
+mod apply;
+mod cleanup;
+mod clonedb;
+mod compose;
+mod dbstep;
+mod ddev;
+mod deps;
+mod docker;
+mod doctor;
+mod envfile;
+mod files;
+mod fsx;
+mod git;
+mod glob;
+mod hashing;
+mod hook;
+mod hosts;
+mod hubdb;
+mod imagedb;
+mod init;
+mod lock;
+mod magento;
+mod measure;
+mod mutagen;
+mod out;
+mod proc;
+mod prune;
+mod prunestore;
+mod rabbit;
+mod redis;
+mod registry;
+mod render;
+mod settings;
+mod shellscan;
+mod shopware;
+mod status;
+mod tomlmap;
+
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+#[derive(Parser)]
+#[command(
+    name = "lazy-tree",
+    version,
+    about = "Many cheap worktrees of one DDEV project"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    Init {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        force: bool,
+    },
+    Ddev {
+        #[command(subcommand)]
+        command: DdevCmd,
+    },
+    Hook,
+    Status {
+        #[arg(long)]
+        json: bool,
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+    Doctor {
+        #[arg(long)]
+        json: bool,
+    },
+    Prune {
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        images: bool,
+        #[arg(long, default_value_t = 24)]
+        min_age_hours: u64,
+    },
+    Db {
+        #[arg(short = 'C', value_name = "DIR")]
+        dir: Option<PathBuf>,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    Measure {
+        #[arg(default_value = "report")]
+        command: String,
+        path: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum DdevCmd {
+    Apply {
+        #[arg(long, value_name = "MODE")]
+        db_mode: Option<String>,
+        #[arg(long)]
+        isolated_db: bool,
+        #[arg(long)]
+        reclone_db: bool,
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+    },
+}
+
+fn absolute(p: &Path) -> PathBuf {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    fsx::abs(&p.display().to_string(), &cwd)
+}
+
+fn db_shared(cmd: &str, dir: &Path, rest: &[String]) -> Option<Result<()>> {
+    match cmd {
+        "reseed" | "seed" => Some(hubdb::reseed(dir)),
+        "search" => Some(hubdb::search(
+            dir,
+            rest.first().map_or("list", String::as_str),
+        )),
+        "reclone" => Some(hubdb::reclone(dir)),
+        _ => None,
+    }
+}
+
+fn db(dir: Option<PathBuf>, args: &[String]) -> Result<()> {
+    let dir = dir.map_or_else(
+        || std::env::current_dir().unwrap_or_default(),
+        |d| absolute(&d),
+    );
+    let cmd = args.first().map_or("name", String::as_str);
+    let rest = args.get(1..).unwrap_or_default();
+    if let Some(done) = db_shared(cmd, &dir, rest) {
+        return done;
+    }
+    let arg = |what: &str| {
+        rest.first()
+            .cloned()
+            .with_context(|| format!("usage: lazy-tree db {cmd} <{what}>"))
+    };
+    let h = hubdb::open(&dir)?;
+    match cmd {
+        "name" => h.name(),
+        "list" => h.list()?,
+        "port" => h.port(),
+        "cli" => h.cli(rest)?,
+        "drop" => h.drop_db()?,
+        "import" => h.import(Path::new(&arg("file[.gz]")?))?,
+        "dump" => h.dump(rest.first().map(Path::new))?,
+        "copy" => h.copy(&arg("from-db")?)?,
+        "seed-from" => h.seed_from(Path::new(&arg("checkout-path")?))?,
+        "domains" => h.domains(rest.first().map_or("list", String::as_str))?,
+        other => bail!(
+            "unknown db command: {other} (name, list, port, cli, import, dump, copy, drop, seed-from, domains, reclone, reseed, search)"
+        ),
+    }
+    Ok(())
+}
+
+fn run(cli: Cli) -> Result<i32> {
+    match cli.command {
+        Command::Init { path, force } => init::run(&absolute(&path), force)?,
+        Command::Ddev {
+            command:
+                DdevCmd::Apply {
+                    db_mode,
+                    isolated_db,
+                    reclone_db,
+                    dir,
+                },
+        } => {
+            let mode = if isolated_db {
+                Some("isolated".to_string())
+            } else {
+                db_mode
+            };
+            apply::run(
+                &absolute(&dir),
+                &apply::Options {
+                    mode,
+                    reclone: reclone_db,
+                },
+            )?;
+        }
+        Command::Hook => return Ok(hook::run()),
+        Command::Status { json, path } => status::run(&absolute(&path), json)?,
+        Command::Doctor { json } => {
+            let report = doctor::run();
+            if json {
+                out::say(&serde_json::to_string_pretty(&report)?);
+            } else {
+                doctor::print(&report);
+            }
+        }
+        Command::Prune {
+            apply,
+            dry_run,
+            images,
+            min_age_hours,
+        } => {
+            prune::run(prune::Opts {
+                apply: apply && !dry_run,
+                images,
+                min_age_hours,
+            })?;
+        }
+        Command::Db { dir, args } => db(dir, &args)?,
+        Command::Measure { command, path } => measure::run(&command, path.as_deref())?,
+    }
+    Ok(0)
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run(cli) {
+        Ok(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
+        Err(e) => {
+            out::warn(&format!("{e:#}"));
+            ExitCode::FAILURE
+        }
+    }
+}

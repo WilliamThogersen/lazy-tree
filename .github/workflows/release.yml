@@ -1,0 +1,133 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Check the tag matches Cargo.toml
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          if [[ "v$version" != "$GITHUB_REF_NAME" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml"
+            exit 1
+          fi
+
+  macos:
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Install Rust targets
+        run: |
+          cargo --version
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Build, sign and package
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          mkdir build dist
+          lipo -create -output build/lazy-tree target/{aarch64,x86_64}-apple-darwin/release/lazy-tree
+          codesign --force --sign - --options runtime build/lazy-tree
+          build/lazy-tree --version
+          tar -czf dist/lazy-tree-macos.tar.gz -C build lazy-tree
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: lazy-tree-macos
+          path: dist/lazy-tree-macos.tar.gz
+          if-no-files-found: error
+
+  linux:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Build and package
+        run: |
+          cargo build --release --locked
+          mkdir dist
+          target/release/lazy-tree --version
+          tar -czf "dist/lazy-tree-linux-${{ matrix.arch }}.tar.gz" -C target/release lazy-tree
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: lazy-tree-linux-${{ matrix.arch }}
+          path: dist/lazy-tree-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: [macos, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: lazy-tree-*
+          merge-multiple: true
+          path: dist
+
+      - name: Checksums
+        run: |
+          (cd dist && sha256sum -- *.tar.gz > SHA256SUMS)
+          cat dist/SHA256SUMS
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-from-tag --verify-tag
+
+      - name: Check out the Homebrew tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: WilliamThogersen/homebrew-tap
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          path: tap
+
+      - name: Update the Homebrew formula
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          sha() { sha256sum "dist/$1.tar.gz" | cut -d ' ' -f 1; }
+          mkdir -p tap/Formula
+          sed -e "s/@VERSION@/$version/g" \
+              -e "s/@SHA256_MACOS@/$(sha lazy-tree-macos)/g" \
+              -e "s/@SHA256_LINUX_X86_64@/$(sha lazy-tree-linux-x86_64)/g" \
+              -e "s/@SHA256_LINUX_AARCH64@/$(sha lazy-tree-linux-aarch64)/g" \
+              .github/homebrew/lazy-tree.rb > tap/Formula/lazy-tree.rb
+          if grep -n '@[A-Z0-9_]*@' tap/Formula/lazy-tree.rb; then
+            echo "::error::the formula still has a placeholder"
+            exit 1
+          fi
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/lazy-tree.rb
+          git commit -m "lazy-tree $version"
+          git push

@@ -1,0 +1,136 @@
+# `.lazy-tree.toml`
+
+One file at the root of the repo controls everything lazy-tree does for it. A repo
+without it (and without the legacy `.ddev/worktree-optimizer.env`) is left alone,
+except that a linked worktree still gets its own DDEV project name and hostnames.
+
+A worktree reads its own copy of the file. When it has none, it reads the primary
+checkout's. Unknown keys are an error, so a typo never passes silently.
+
+`lazy-tree init` writes a starter file. In a repo that still has
+`.ddev/worktree-optimizer.env`, `init` converts that file instead.
+
+## Example: Shopware with its own database per worktree
+
+```toml
+[deps]
+share = true
+dirs = ["vendor:composer.lock"]
+
+[files]
+copy = [".env.local"]
+link = ["public/media", "public/thumbnail"]
+
+[db]
+mode = "image"
+env_file = ".env.local"
+env_style = "url"
+
+[image]
+source = "registry.example.com/shop:db-mydumper"
+skip_data_file = ".wexo/skip-data.txt"
+post_seed_files = [".wexo/local.sql"]
+schema_only = ["order*", "customer*", "!customer_group*", "cart", "log_entry", "enqueue", "messenger_messages"]
+```
+
+## `[deps]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `share` | `false` | Share one copy of each dependency dir per lockfile hash, cloned copy-on-write into every checkout |
+| `dirs` | `[]` | `"<dir>:<lockfile>"` pairs, e.g. `"vendor:composer.lock"` |
+| `mount` | `false` | Bind-mount the checkout's own dirs and keep Mutagen off them, without the store |
+| `mount_dirs` | `["vendor", "node_modules"]` | Dirs for `mount` |
+| `upload_dirs` | `[]` | Replaces the repo's `upload_dirs` in the worktree's DDEV config |
+
+## `[files]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `copy` | `[]` | Gitignored files copied from the primary when missing, never overwritten |
+| `clone` | Shopware: `public/theme public/bundles public/css public/js public/fonts`; others: none | Build output cloned copy-on-write when the worktree's dir is missing or holds only placeholders. `[]` turns it off |
+| `link` | `[]` | Dirs replaced by a symlink to the primary's (shared media) |
+| `mount` | `public/theme` for Shopware in `primary-ddev`, else none | Dirs bind-mounted from the primary into the worktree's web container |
+
+## `[db]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `mode` | `off` | `off`, `isolated`, `primary`, `primary-ddev`, `clone` or `image` (see below) |
+| `container` | depends on mode | Database container to use |
+| `name` | `db` | Database inside the container (`primary-ddev`) |
+| `env_file` | `.env` (Shopware: `.env.local`) | File the credentials are written to |
+| `env_style` | `laravel` (Shopware: `url`) | `url` writes `DATABASE_URL`; `laravel` writes `DB_HOST`, `DB_DATABASE` and the rest |
+| `schema_only` | `[]` | `clone` only: tables that keep their structure but no rows. A leading `!` takes matches back out |
+| `seed_max_age` | `7d` | `clone` only: age after which the seed is rebuilt |
+| `full_copy` | `false` | `clone` only: allow a full copy when the volume cannot be cloned copy-on-write |
+| `image`, `user`, `password` | DDEV's MySQL 8.0 image, `db`, `db` | Shared container settings (`isolated`, `primary`) |
+| `phpmyadmin`, `phpmyadmin_image`, `phpmyadmin_port` | off, official image, `8136` | phpMyAdmin for the shared container |
+
+### Database modes
+
+| Mode | What each linked worktree gets | Extra disk | Migrations |
+|---|---|---|---|
+| `off` | DDEV's own database container | full copy each | private |
+| `isolated` | its own database in one shared container | full copy each | private |
+| `primary` | the primary's database, in one shared container | none | hit everyone |
+| `primary-ddev` | the primary checkout's own DDEV database | none | hit everyone |
+| `clone` | DDEV's own database on a copy-on-write clone of the primary's volume | the pages it changes | private |
+| `image` | its own container on a seed image built from a dump | the pages it changes | private |
+
+`image` is new in lazy-tree. It does not need the primary to be running, and it does
+not depend on the filesystem supporting reflinks. It works the same on Kiri,
+OrbStack, Docker Desktop, Linux and WSL2, because the seed is an ordinary image
+layer.
+
+## `[image]` (mode `image`)
+
+| Key | Default | Meaning |
+|---|---|---|
+| `source` | required | Image holding a mydumper dump |
+| `source_dir` | the image's declared volume | Where the dump lives in `source` |
+| `engine` | `mirror.gcr.io/library/mysql:8.0` | Server image for the seed and every worktree |
+| `loader` | `mydumper/mydumper:latest` | Image that runs `myloader` |
+| `name`, `user`, `password` | `db` | Database and credentials in the seed |
+| `buffer_pool` | `128M` | InnoDB buffer pool per worktree |
+| `cpus` | `"2"` | CPU limit per worktree database |
+| `schema_only` | `[]` | Tables loaded without rows. `*` wildcards; a leading `!` takes matches back out |
+| `skip_data_file` | none | Repo file with one table pattern per line, added to `schema_only` |
+| `post_seed` | `[]` | SQL statements run once on the seed |
+| `post_seed_files` | `[]` | Repo SQL files run once on the seed, e.g. local domains |
+| `loader_args` | `["--skip-triggers", "--skip-post"]` | Extra `myloader` arguments |
+| `load_timeout_minutes` | `90` | The load is stopped after this long |
+
+The seed is rebuilt only when its inputs change: the source image, this section,
+the skip file or the post-seed files.
+
+## `[services]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `share_redis` | `auto` | Use the primary's redis with a free pair of database numbers |
+| `redis_databases` | `16` | Database numbers the primary's redis has |
+| `share_rabbitmq` | `auto` | Use the primary's rabbitmq with an own vhost |
+| `search` | `auto` | `off` keeps the worktree's own search service |
+| `reset_ports` | `true` | Drop fixed host ports of add-ons in linked worktrees |
+| `magento_reindex` | `["catalogsearch_fulltext"]` | Indexers reindexed once per fresh Magento database |
+
+## `[store]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `root` | `~/.cache/ddev-worktree-deps` | Where shared dependency dirs live. `~` is expanded |
+
+## Machine-level settings
+
+These are environment variables, not repo settings, because they decide what one
+machine keeps:
+
+| Variable | Meaning |
+|---|---|
+| `WTO_PRUNE_DOMAINS`, `WTO_PRUNE_REDIS`, `WTO_PRUNE_SEARCH`, `WTO_PRUNE_THEMES`, `WTO_PRUNE_VOLUMES`, `WTO_PRUNE_PROJECTS`, `WTO_PRUNE_SEEDS`, `LAZY_TREE_PRUNE_IMAGE_DBS` | `0` turns that prune pass off |
+| `WTO_PRUNE_KEEP_PROJECTS` | DDEV projects whose volumes prune never touches |
+| `WTO_LOCK_WAIT` | Seconds to wait for a store or project-list lock (default 120) |
+| `WTO_DDEV_PROJECT_LIST` | DDEV's project list, for tests |
+| `LAZY_TREE_QUIET` or `WTO_QUIET` | `1` hides progress messages |
+| `LAZY_TREE_FORCE` | `1` lets `lazy-tree db import/copy/drop` touch a database every worktree shares |

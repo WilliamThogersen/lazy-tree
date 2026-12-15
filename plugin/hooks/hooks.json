@@ -1,0 +1,18 @@
+{
+  "description": "Run lazy-tree on a DDEV checkout before any ddev start, restart or config in it.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/lazy-tree-hook\"",
+            "timeout": 3600,
+            "statusMessage": "lazy-tree: preparing the DDEV worktree..."
+          }
+        ]
+      }
+    ]
+  }
+}
