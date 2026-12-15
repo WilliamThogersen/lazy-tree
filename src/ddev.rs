@@ -307,6 +307,24 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_shop_config_lists() {
+        let f = tmp(
+            "shop",
+            "name: shop\ntype: shopware6\nadditional_hostnames: [admin, \"*.wild\"]\nadditional_fqdns:\n    - Shop.localhost   # the one the data uses\ndatabase:\n    type: mysql\n",
+        );
+        assert_eq!(
+            yaml_list(&f, "additional_hostnames").join(" "),
+            "admin *.wild",
+            "yaml flow list"
+        );
+        assert_eq!(
+            yaml_list(&f, "additional_fqdns").join(" "),
+            "Shop.localhost",
+            "yaml block list, comment stripped"
+        );
+    }
+
+    #[test]
     fn finds_db_dependents_in_every_form() {
         let mut out = Vec::new();
         scan_dependents(

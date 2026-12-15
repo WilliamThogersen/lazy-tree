@@ -193,4 +193,107 @@ mod tests {
         assert!(is_entry("- /vendor", "/vendor"));
         assert!(!is_entry("- /vendor2", "/vendor"));
     }
+
+    fn git_in(dir: &Path, args: &[&str]) -> String {
+        let o = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.email=t@t.dk", "-c", "user.name=t"])
+            .args(["-c", "core.hooksPath=/dev/null"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    }
+
+    fn scratch_repo(name: &str, yml: Option<&str>) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("lt-mutagen-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".ddev/mutagen")).unwrap();
+        let dir = std::fs::canonicalize(&dir).unwrap();
+        if let Some(text) = yml {
+            std::fs::write(dir.join(REL), text).unwrap();
+            git_in(&dir, &["init", "-q"]);
+            git_in(&dir, &["add", "-A"]);
+            git_in(&dir, &["commit", "-qm", "init"]);
+        }
+        dir
+    }
+
+    fn count(root: &Path, entry: &str) -> usize {
+        let text = std::fs::read_to_string(root.join(REL)).unwrap_or_default();
+        let quoted = format!("\"{entry}\"");
+        text.lines().filter(|l| l.contains(&quoted)).count()
+    }
+
+    #[test]
+    fn a_decoy_paths_key_elsewhere_is_not_mistaken_for_ignore_paths() {
+        let decoy = scratch_repo(
+            "decoy",
+            Some(
+                "some:\n  unrelated:\n    paths:\n      - \"/decoy-not-the-real-list\"\nsync:\n  defaults:\n    ignore:\n      paths:\n        - \"/.git\"\n",
+            ),
+        );
+        ensure_ignore(&decoy, "vendor");
+        assert_eq!(
+            count(&decoy, "/decoy-not-the-real-list"),
+            1,
+            "decoy list is untouched"
+        );
+        let text = std::fs::read_to_string(decoy.join(REL)).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        let at = lines.iter().position(|l| *l == "    ignore:").unwrap();
+        assert!(
+            lines
+                .iter()
+                .skip(at)
+                .take(3)
+                .any(|l| l.contains("\"/vendor\"")),
+            "the real ignore.paths list got the entry"
+        );
+        std::fs::remove_dir_all(&decoy).unwrap();
+    }
+
+    #[test]
+    fn no_mutagen_yml_at_all_is_a_silent_no_op() {
+        let noyml = scratch_repo("noyml", None);
+        std::fs::remove_dir_all(noyml.join(".ddev/mutagen")).unwrap();
+        assert!(
+            std::panic::catch_unwind(|| ensure_ignore(&noyml, "vendor")).is_ok(),
+            "returns success (nothing to do) when the file is absent"
+        );
+        assert!(!noyml.join(REL).exists(), "no file created out of nothing");
+        std::fs::remove_dir_all(&noyml).unwrap();
+    }
+
+    #[test]
+    fn dropping_an_ignore_never_removes_a_committed_entry() {
+        let ci = scratch_repo(
+            "committed",
+            Some("sync:\n  defaults:\n    ignore:\n      paths:\n        - \"/node_modules\"\n"),
+        );
+        drop_ignore(&ci, "node_modules");
+        assert_eq!(
+            count(&ci, "/node_modules"),
+            1,
+            "committed /node_modules survives"
+        );
+        ensure_ignore(&ci, "vendor");
+        drop_ignore(&ci, "vendor");
+        assert_eq!(count(&ci, "/vendor"), 0, "plugin-added /vendor is dropped");
+        ensure_ignore(&ci, "vendor");
+        git_in(&ci, &["update-index", "--no-skip-worktree", REL]);
+        git_in(&ci, &["add", "-A"]);
+        git_in(&ci, &["commit", "-qm", "commit /vendor"]);
+        git_in(&ci, &["update-index", "--skip-worktree", REL]);
+        drop_ignore(&ci, "vendor");
+        assert_eq!(count(&ci, "/vendor"), 1, "a now-committed entry survives");
+        let flags = git_in(&ci, &["ls-files", "-v", REL]);
+        assert!(
+            !flags.lines().any(|l| l.starts_with('S')),
+            "skip-worktree cleared once the file matches HEAD"
+        );
+        std::fs::remove_dir_all(&ci).unwrap();
+    }
 }

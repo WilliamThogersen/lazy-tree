@@ -1,0 +1,3 @@
+#!/bin/sh
+for q; do :; done
+case "$q" in SELECT*) cat "$MK/flag" 2>/dev/null ;; INSERT*) printf '%s' "$q" | sed -n "s/.*'wto\/worktree\/reindexed', '\([^']*\)'.*/\1/p" > "$MK/flag" ;; esac

@@ -99,7 +99,8 @@ What it took:
 ## Status, 2026-12-15
 
 lazy-tree replaces the bash plugin `ddev-worktree-optimizer` 1.15.0. Everything the plugin did is ported to Rust,
-and the plugin's own suites (696 checks) pass against the binary. `legacy/` keeps the bash version as the reference.
+and the plugin's own suites (696 checks) pass, ported to Rust tests in `tests/it/`. The bash version is in git
+history up to `v0.1.2`.
 lazy-tree wraps DDEV and does not replace it.
 
 What it adds over the plugin:

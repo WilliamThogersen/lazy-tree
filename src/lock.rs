@@ -115,4 +115,20 @@ mod tests {
         let entry = Path::new("/nonexistent-lazy-tree/x/e");
         assert_eq!(lock_entry(entry, 0).unwrap_err(), LockError::Unavailable);
     }
+
+    #[test]
+    fn a_lock_that_cannot_be_created_fails_at_once_without_waiting() {
+        let start = std::time::Instant::now();
+        let entry = Path::new("/nonexistent-lazy-tree/no-such-project/vendor-abcdefabcdef");
+        assert_eq!(
+            lock_entry(entry, 5).unwrap_err(),
+            LockError::Unavailable,
+            "a lock that cannot be created fails with Unavailable"
+        );
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "a lock that cannot be created fails at once, no waiting: {:?}",
+            start.elapsed()
+        );
+    }
 }

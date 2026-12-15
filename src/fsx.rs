@@ -293,4 +293,61 @@ mod tests {
         assert!(clone_tree(&dir.join("src"), &dir.join("dst")).is_err());
         fs::remove_dir_all(&dir).unwrap();
     }
+
+    fn clone_tree_fixture() -> PathBuf {
+        let ct = std::env::temp_dir().join(format!("lt-fsx-clone-tree-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&ct);
+        fs::create_dir_all(ct.join("src/pkg/bin")).unwrap();
+        fs::create_dir_all(ct.join("src/.bin")).unwrap();
+        fs::write(ct.join("src/pkg/bin/cli.js"), "cli\n").unwrap();
+        symlink(Path::new("../pkg/bin/cli.js"), &ct.join("src/.bin/cli")).unwrap();
+        ct
+    }
+
+    #[test]
+    fn wto_clone_tree() {
+        let ct = clone_tree_fixture();
+        let (src, dst) = (ct.join("src"), ct.join("dst"));
+        let text = |p: &Path| fs::read_to_string(p).unwrap_or_default();
+        assert!(clone_tree(&src, &dst).is_ok(), "clone succeeds");
+        assert_eq!(text(&dst.join("pkg/bin/cli.js")), "cli\n", "content cloned");
+        assert_eq!(
+            fs::read_link(dst.join(".bin/cli")).unwrap(),
+            PathBuf::from("../pkg/bin/cli.js"),
+            "relative symlink kept relative"
+        );
+        assert_eq!(
+            text(&dst.join(".bin/cli")),
+            "cli\n",
+            "relative symlink resolves in the clone"
+        );
+        fs::write(dst.join("pkg/bin/cli.js"), "mine\n").unwrap();
+        assert_eq!(
+            text(&src.join("pkg/bin/cli.js")),
+            "cli\n",
+            "writing the clone leaves the source alone"
+        );
+        assert!(
+            clone_tree(&src, &dst).is_err(),
+            "refuses an existing destination"
+        );
+        assert_eq!(
+            text(&dst.join("pkg/bin/cli.js")),
+            "mine\n",
+            "existing destination untouched"
+        );
+        let dst2 = ct.join("dst2");
+        assert!(
+            clone_tree(&ct.join("nope"), &dst2).is_err(),
+            "missing source fails"
+        );
+        let leftovers = entries(&ct)
+            .iter()
+            .any(|e| name_of(e).starts_with("dst2.tmp."));
+        assert!(
+            !exists_or_link(&dst2) && !leftovers,
+            "failed clone leaves nothing"
+        );
+        fs::remove_dir_all(&ct).unwrap();
+    }
 }

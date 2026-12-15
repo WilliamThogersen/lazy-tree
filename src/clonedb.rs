@@ -683,6 +683,93 @@ mod tests {
         assert_eq!(match_tables(listing, &pats), ["sales_order"]);
     }
 
+    const SHOP_TABLES: &str = "sales_order\tBASE TABLE\nsales_order_grid\tBASE TABLE\nquote\tBASE TABLE\nquote_item\tBASE TABLE\ncustomer_entity\tBASE TABLE\ncustomer_visitor\tBASE TABLE\nreport_viewed\tBASE TABLE\nreport_view_v\tVIEW\ncore_config_data\tBASE TABLE\n";
+
+    const MAGENTO_TABLES: &str = "sales_order\tBASE TABLE\nsales_order_status\tBASE TABLE\nsales_order_status_label\tBASE TABLE\nsales_sequence_meta\tBASE TABLE\nsales_sequence_profile\tBASE TABLE\nsequence_order_1\tBASE TABLE\nquote\tBASE TABLE\nreport_event\tBASE TABLE\nreport_event_types\tBASE TABLE\ncustomer_log\tBASE TABLE\ncore_config_data\tBASE TABLE\n";
+
+    fn pats(words: &[&str]) -> Vec<String> {
+        words.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn seed_wildcards_match_base_tables_never_views() {
+        assert_eq!(
+            match_tables(
+                SHOP_TABLES,
+                &pats(&["report_*", "customer_visitor", "quote*", "sales_*"])
+            )
+            .join(" "),
+            "sales_order sales_order_grid quote quote_item customer_visitor report_viewed",
+            "seed: wildcards match base tables, views never"
+        );
+        assert_eq!(
+            match_tables(SHOP_TABLES, &pats(&["customer_visitor"])).join(" "),
+            "customer_visitor",
+            "seed: a name without a wildcard matches only itself"
+        );
+    }
+
+    #[test]
+    fn seed_exclusions_remove_what_they_match() {
+        let all = pats(&[
+            "sales_*",
+            "quote*",
+            "report_*",
+            "customer_visitor",
+            "customer_log",
+            "!sales_order_status*",
+            "!sales_sequence_*",
+            "!report_event_types",
+        ]);
+        assert_eq!(
+            match_tables(MAGENTO_TABLES, &all).join(" "),
+            "sales_order quote report_event customer_log",
+            "exclusions: order statuses, sequences and report event types keep their rows"
+        );
+        let first = pats(&["!sales_order_status*", "!sales_sequence_*", "sales_*"]);
+        assert_eq!(
+            match_tables(MAGENTO_TABLES, &first).join(" "),
+            "sales_order",
+            "exclusions: the order of the patterns does not matter"
+        );
+        assert_eq!(
+            match_tables(MAGENTO_TABLES, &pats(&["!sales_*"])).join(" "),
+            "",
+            "exclusions: only ! patterns trim nothing"
+        );
+    }
+
+    #[test]
+    fn seed_list_is_normalised() {
+        let mut vars = std::collections::BTreeMap::new();
+        crate::settings::apply_legacy(
+            "WTO_DB_CLONE_SCHEMA_ONLY=\"  sales_*  quote* report_* customer_visitor quote*\"\n",
+            &mut vars,
+        );
+        let s = Settings {
+            vars,
+            mode: crate::settings::DbMode::Clone,
+            source: PathBuf::new(),
+            image: None,
+            services: None,
+        };
+        assert_eq!(
+            seed_list(&s),
+            "customer_visitor quote* report_* sales_*",
+            "seed: the list is normalised (sorted, unique, not globbed)"
+        );
+    }
+
+    #[test]
+    fn seed_durations() {
+        let got: Vec<String> = ["24h", "3d", "0", "2", "30m"]
+            .iter()
+            .map(|d| duration_seconds(d).map_or_else(|| "none".into(), |n| n.to_string()))
+            .collect();
+        assert_eq!(got.join(" "), "86400 259200 0 7200 1800", "seed: durations");
+        assert_eq!(duration_seconds("soon"), None, "seed: a bad duration fails");
+    }
+
     #[test]
     fn age_texts() {
         assert_eq!(age_text(30), "under a minute");

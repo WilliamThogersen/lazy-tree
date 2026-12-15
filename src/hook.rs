@@ -65,4 +65,58 @@ mod tests {
                 .to_string();
         assert_eq!(target(&payload), None);
     }
+
+    fn targets(command: &str) -> bool {
+        let payload =
+            serde_json::json!({"cwd": "/x/myapp", "tool_input": {"command": command}}).to_string();
+        target(&payload).is_some()
+    }
+
+    #[test]
+    fn command_gating_real_invocation_vs_text_that_only_mentions_one() {
+        assert!(targets("ddev start"), "ddev start matches");
+        assert!(
+            targets("cd /tmp && ddev restart"),
+            "trailing ddev restart matches"
+        );
+        assert!(
+            targets("ddev -d /x/myapp/wt/b/feature start"),
+            "ddev -d PATH start matches"
+        );
+        assert!(
+            !targets("ddev describe"),
+            "unrelated ddev subcommand does not match"
+        );
+        assert!(
+            !targets("git commit -m \"improve ddev -d parsing\""),
+            "commit message mentioning ddev -d does not match"
+        );
+        assert!(
+            !targets("echo \"ddev --directory /tmp start\""),
+            "echo mentioning ddev --directory does not match"
+        );
+    }
+
+    #[test]
+    fn prose_inside_a_heredoc_and_quoted_text_is_inert() {
+        let notes = "cat > /tmp/wto-test-notes.md <<'EOF'\nThe hook fires before a `cd <path> && ddev start` command actually runs.\nSee also `ddev start`, `ddev restart`, `ddev config`.\nEOF\necho wrote it";
+        assert!(!targets(notes), "heredoc body mentioning ddev/cd is inert");
+        let then_real = "cat > /tmp/wto-test-notes.md <<'EOF'\nddev start\nEOF\ncd /x/myapp/wt/a/feature && ddev start";
+        assert!(
+            targets(then_real),
+            "a real command after an inert heredoc still matches"
+        );
+        assert!(
+            !targets("echo 'run ddev start now'"),
+            "single-quoted mention does not match"
+        );
+        assert!(
+            !targets("echo \"run ddev start now\""),
+            "double-quoted mention does not match"
+        );
+        assert!(
+            !targets("echo \"before && ddev start after\""),
+            "&& inside a quoted argument is not a separator"
+        );
+    }
 }

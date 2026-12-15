@@ -268,6 +268,48 @@ mod tests {
     }
 
     #[test]
+    fn pma_override_repoints_only_a_local_addon() {
+        let base = std::env::temp_dir().join(format!("lt-compose-pma-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (wa, wb) = (base.join("wa"), base.join("wb"));
+        std::fs::create_dir_all(wa.join(".ddev")).unwrap();
+        std::fs::create_dir_all(wb.join(".ddev")).unwrap();
+        let addon = wa.join(".ddev").join("docker-compose.phpmyadmin.yaml");
+        std::fs::write(
+            &addon,
+            "services:\n  phpmyadmin:\n    image: phpmyadmin:5\n    environment:\n      - PMA_HOST=db\n    depends_on:\n      - db\n",
+        )
+        .unwrap();
+        assert!(
+            write_pma_override(&wa, "myapp-shared-db"),
+            "returns success when a local add-on exists"
+        );
+        let text = std::fs::read_to_string(pma_path(&wa)).unwrap_or_default();
+        assert!(pma_path(&wa).is_file(), "override file written");
+        assert_eq!(
+            text.lines().find(|l| l.contains("PMA_HOST")),
+            Some("      - PMA_HOST=myapp-shared-db"),
+            "override points at the shared container, not local db"
+        );
+        assert!(
+            std::fs::read_to_string(&addon)
+                .unwrap()
+                .contains("depends_on:"),
+            "the add-on's own depends_on: db is untouched"
+        );
+        assert!(
+            !write_pma_override(&wb, "myapp-shared-db"),
+            "returns failure when no add-on present"
+        );
+        assert!(!pma_path(&wb).exists(), "no override left behind");
+        assert!(
+            !write_pma_override(&wa, ""),
+            "empty container name -> failure (mode off)"
+        );
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
     fn host_port_shapes() {
         assert_eq!(host_port("9202:9200/tcp"), "9202");
         assert_eq!(host_port("9200"), "");

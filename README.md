@@ -156,8 +156,8 @@ pages are already in the page cache every worktree shares.
 
 ### Not touched
 
-The 696 checks of the bash plugin lazy-tree replaces were not changed for any of this, and pass on macOS and Linux
-on every push.
+The 696 checks of the bash plugin lazy-tree replaces were not changed for any of this. They now run as Rust tests,
+in 8 s, on macOS and Linux on every push.
 
 ## Install
 
@@ -307,7 +307,7 @@ agents to move to `image` before a migration, so a schema change never lands in 
 - **Strict lints.** `clippy::pedantic` with zero warnings, no `unsafe`, no `unwrap`, no recursion, and no function
   longer than 60 lines.
 - **Measured against the floor.** Every claim above comes with the script that repeats it, in `bench/`.
-- **A behaviour contract.** 696 checks from the bash plugin it replaces run against the binary on every push,
+- **A behaviour contract.** The 696 checks of the bash plugin it replaces, ported to Rust, run on every push,
   alongside the Rust unit tests.
 
 ## License

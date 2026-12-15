@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+case "$1 $2" in
+  "container inspect")
+    last="${@: -1}"
+    case "$*" in *Config.Image*) echo "dbimage"; exit 0 ;; *Config.User*) echo "501:20"; exit 0 ;;
+      *ddev_config*) echo "/fake/ddev-config"; exit 0 ;; *Mounts*) echo "${last}-vol"; exit 0 ;; esac
+    case "$*" in *State.ExitCode*)
+      case "$last" in *-wto-db-seed-build) echo "${FAKE_BUILDER_EXIT:-0}"; exit 0 ;; esac ;; esac
+    case "$*" in *State.Paused*)
+      for c in $FAKE_PAUSED; do [ "$c" = "$last" ] && { echo true; exit 0; }; done
+      echo false; exit 0 ;; esac
+    for c in $FAKE_RUNNING; do [ "$c" = "$last" ] && { echo true; exit 0; }; done
+    for c in $FAKE_STOPPED; do [ "$c" = "$last" ] && { case "$*" in *State.Running*) echo false ;; esac; exit 0; }; done
+    exit 1 ;;
+  "start "*) echo "$2" >> "$FAKE_STARTED"; exit 0 ;;
+  "volume inspect") [ -f "$FAKE_VOLS/$3" ] ;;
+  "volume create") v="${@: -1}"; [ -f "$FAKE_VOLS/$v" ] || echo empty > "$FAKE_VOLS/$v"; echo "volume create $*" >> "$FAKE_ARGS" ;;
+  "volume rm") rm -f "$FAKE_VOLS/${@: -1}"; echo "volume rm ${@: -1}" >> "$FAKE_ARGS" ;;
+  "run -d") echo "rund $*" >> "$FAKE_ARGS"; exit 0 ;;
+  "exec "*-wto-db-seed-build) echo "builder $*" >> "$FAKE_ARGS"; case "$*" in *shutdown*) exit 137 ;; esac; exit 0 ;;
+  "pause "*|"unpause "*) echo "$1 $2" >> "$FAKE_ARGS"; [ "$1" = pause ] && [ "${FAKE_PAUSE_FAILS:-0}" = 1 ] && exit 1; exit 0 ;;
+  "rm -f") echo "rm $3" >> "$FAKE_ARGS" ;;
+  "run --rm")
+    echo "run $*" >> "$FAKE_ARGS"
+    vol="$(printf '%s\n' "$@" | sed -n 's#^\(.*\):/v$#\1#p')"
+    [ -n "$vol" ] && { cat "$FAKE_VOLS/$vol"; exit 0; }
+    dst="$(printf '%s\n' "$@" | sed -n 's#^\(.*\):/dst$#\1#p')"
+    case "$*" in *--reflink=always*) [ "${FAKE_NO_REFLINK:-0}" = 1 ] && exit 1 ;; esac
+    echo data > "$FAKE_VOLS/$dst" ;;
+  "exec ddev-"*|"exec custom-db"*)
+    if [ "$3" = sh ] && case "$5" in *mysqldump*) true ;; *) false ;; esac; then
+      echo "dump $2 ${*:7}" >> "$FAKE_ARGS"
+      [ "${FAKE_DUMP_FAILS:-0}" = 1 ] && exit 1
+      echo "-- dump of ${*:7}"; exit 0
+    fi
+    echo "ping $*" >> "$FAKE_ARGS"
+    if [ "${FAKE_PING_FAILS:-0}" -gt 0 ] && [ -f "$FAKE_PINGS" ]; then
+      n="$(cat "$FAKE_PINGS")"; [ "$n" -ge "$FAKE_PING_FAILS" ] || { echo $((n+1)) > "$FAKE_PINGS"; exit 1; }
+    fi
+    exit 0 ;;
+  "exec -i")
+    sql="$(cat)"; printf '%s\n' "$sql" >> "$FAKE_LOG"; echo "$*" >> "$FAKE_ARGS"
+    case "$sql" in
+      *"FROM sales_channel_domain;"*) cat "$FAKE_DOMAIN_HOSTS" 2>/dev/null ;;
+      *information_schema.TABLES*) cat "$FAKE_TABLES" ;;
+      *information_schema.SCHEMATA*) echo "utf8mb4 COLLATE utf8mb4_unicode_ci" ;;
+      *"catalog/search/%"*) cat "$FAKE_MAGENTO_SEARCH" 2>/dev/null ;;
+      *information_schema*) echo "sales_channel_id,language_id" ;;
+      *"SELECT COUNT"*) echo 1 ;;
+    esac ;;
+esac

@@ -209,11 +209,64 @@ mod tests {
     }
 
     #[test]
+    fn worktree_hostnames_are_slug_dash_host_capped_at_63() {
+        assert_eq!(
+            worktree_hostname("one", "acme-nordic"),
+            "one-acme-nordic",
+            "a hostname gets the slug in front, so its end still matches store routing"
+        );
+        assert_eq!(
+            worktree_hostname("one", "*.shop"),
+            "*.one-shop",
+            "a wildcard keeps its *. in front"
+        );
+        let capped = worktree_hostname("one", &"a".repeat(70));
+        assert_eq!(
+            format!(
+                "{} {} {}",
+                capped.chars().count(),
+                take(&capped, 4),
+                last(&capped, 4)
+            ),
+            "63 one- aaaa",
+            "a long hostname is trimmed to 63 from its start: the slug and the host's end kept"
+        );
+        assert_eq!(
+            worktree_hostname(&"s".repeat(59), "abcdefg.hij"),
+            format!("{}-hij", "s".repeat(59)),
+            "trimming never leaves a dangling dot or hyphen"
+        );
+        assert_eq!(
+            worktree_hostname(&"s".repeat(70), "x").chars().count(),
+            63,
+            "a slug of 63 or more is the whole name"
+        );
+    }
+
+    #[test]
     fn long_names_trim_the_base() {
         let base = "b".repeat(70);
         let name = join_capped(&base, "slug");
         assert_eq!(name.chars().count(), NAME_MAX);
         assert!(name.ends_with("-slug"));
+    }
+
+    #[test]
+    fn primary_hosts_drop_wildcards() {
+        let p = std::env::temp_dir().join(format!("lt-hosts-primary-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(p.join(".ddev")).unwrap();
+        std::fs::write(
+            p.join(".ddev").join("config.yaml"),
+            "name: shop\ntype: shopware6\nadditional_hostnames: [admin, \"*.wild\"]\nadditional_fqdns:\n    - Shop.localhost   # the one the data uses\n",
+        )
+        .unwrap();
+        assert_eq!(
+            primary_hosts(&p).join(" "),
+            "shop.ddev.site admin.ddev.site shop.localhost",
+            "primary hosts: name, hostnames, fqdns; wildcards dropped"
+        );
+        std::fs::remove_dir_all(&p).unwrap();
     }
 
     #[test]

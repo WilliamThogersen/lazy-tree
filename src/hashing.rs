@@ -58,4 +58,18 @@ mod tests {
         );
         assert_eq!(entry_hash("vendor-0123"), None);
     }
+
+    #[test]
+    fn entry_hash_of_store_entries() {
+        assert_eq!(
+            entry_hash("/s/p/vendor-0123456789ab").as_deref(),
+            Some("0123456789ab"),
+            "wto_entry_hash reads the entry name"
+        );
+        assert_eq!(
+            entry_hash("/s/p/vendor"),
+            None,
+            "wto_entry_hash ignores anything else"
+        );
+    }
 }

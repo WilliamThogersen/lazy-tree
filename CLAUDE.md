@@ -3,7 +3,7 @@
 Rust CLI that makes many git worktrees of one DDEV project cheap: own DDEV names and
 hostnames, shared dependency dirs per lockfile, and a database per worktree that costs
 only what the worktree changes. It replaces the bash plugin `ddev-worktree-optimizer`
-1.15.0, which is kept under `legacy/` as the reference.
+1.15.0; the last commit with the bash version under `legacy/` is tagged `v0.1.2`.
 
 - Config reference: `docs/config.md`
 - Coding rules: `docs/code-rules.md`
@@ -16,23 +16,23 @@ only what the worktree changes. It replaces the bash plugin `ddev-worktree-optim
 1. `cargo fmt --check`
 2. `cargo clippy --all-targets -- -D warnings`
 3. `cargo test`
-4. `scripts/check-no-comments.sh`
-5. `tests/legacy/run.sh`
+4. `scripts/check-no-comments.sh` on `src` and `tests`
 
-`tests/legacy/run.sh` runs the plugin's own suites (`test.sh`, `test-prune.sh`, 696
-checks) against the binary through thin shims (`apply.sh` -> `lazy-tree ddev apply`
-and so on). They are the behaviour contract.
+`tests/it/` is the behaviour contract: the bash plugin's own suites (`test.sh`,
+`test-prune.sh`, 696 checks), ported to Rust. Each assertion message names the bash
+check it came from. The checks that tested a bash function with no CLI surface are unit
+tests in the `mod tests` of the module that replaced it.
 
-- Change `tests/legacy/*.sh` only where lazy-tree deliberately differs. Record each
+- `tests/it/common.rs` builds the fixture: a temp root, the suite's environment and a
+  fake `ddev` on `PATH`. Fakes for `docker`, `mysql` and `magento` live in `tests/fakes/`.
+  No test reaches the real Docker daemon or ddev.
+- Change a ported assertion only where lazy-tree deliberately differs. Record each
   difference below.
-- `legacy/scripts/` is the untouched reference and is never edited.
 
 ## Deliberate differences from the bash plugin
 
-- `tests/legacy/test.sh` reads a file mode with `stat -c` first, then BSD `stat -f`, so it runs on Linux CI. GNU
-  `stat -f` succeeds with file system output.
-- Messages name `lazy-tree db ...` instead of `hub-db ...`. The test copies match the
-  new wording.
+- Messages name `lazy-tree db ...` instead of `hub-db ...`. The tests match the new
+  wording.
 - A linked worktree of a repo that has not opted in gets the same defaults as an
   opted-in repo, minus shared deps and the shared database. Bash got the same through
   `wto_load_config` setting defaults before it failed.

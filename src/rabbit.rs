@@ -242,4 +242,32 @@ mod tests {
         assert_eq!(user("amqp://u:p@h/"), "u");
         assert_eq!(user("amqp://h/"), "guest");
     }
+
+    #[test]
+    fn rewrites_the_shapes_a_dsn_comes_in() {
+        assert_eq!(
+            rewrite(
+                "amqp://u:p@rabbitmq:5672/%2f/messages?heartbeat=100",
+                "ddev-shop-rabbitmq",
+                "wto_x"
+            ),
+            "amqp://u:p@ddev-shop-rabbitmq:5672/wto_x/messages?heartbeat=100",
+            "amqp: host and vhost replaced, exchange and query kept"
+        );
+        assert_eq!(
+            rewrite("amqp://u:p@rabbitmq", "h", "v"),
+            "amqp://u:p@h:5672/v",
+            "amqp: no port, no path"
+        );
+        assert_eq!(
+            rewrite("amqp://rabbitmq:5673/%2f?a=1", "h", "v"),
+            "amqp://h:5673/v?a=1",
+            "amqp: no credentials"
+        );
+        assert_eq!(
+            user("amqp://rabbitmq:secret@rabbitmq:5672/%2f"),
+            "rabbitmq",
+            "amqp: user from the DSN"
+        );
+    }
 }

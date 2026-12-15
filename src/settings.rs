@@ -376,4 +376,63 @@ mod tests {
             assert_eq!(DbMode::parse(m).map(DbMode::as_str), Some(m));
         }
     }
+
+    fn clone_cfg(root: &Path, env: &str) -> String {
+        std::fs::write(root.join(LEGACY_FILE), env).unwrap();
+        load(root).unwrap().unwrap().text("WTO_CLONE_FROM_PRIMARY")
+    }
+
+    #[test]
+    fn clone_from_primary_defaults() {
+        let root =
+            std::env::temp_dir().join(format!("lt-settings-clonecfg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".ddev")).unwrap();
+        let config = root.join(".ddev/config.yaml");
+        std::fs::write(&config, "name: myapp\ntype: laravel\n").unwrap();
+        let base = "WTO_ENABLED=1\nWTO_SHARE_DEPS=0\nWTO_DB_MODE=off\n";
+        let shop = "public/theme public/bundles public/css public/js public/fonts";
+        assert_eq!(
+            clone_cfg(&root, base),
+            "",
+            "non-Shopware project: default is empty"
+        );
+        std::fs::write(
+            root.join("composer.json"),
+            "{\"require\":{\"shopware/core\":\"6.6.*\"}}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            clone_cfg(&root, base),
+            shop,
+            "Shopware detected from composer.json: default list"
+        );
+        std::fs::remove_file(root.join("composer.json")).unwrap();
+        std::fs::write(&config, "name: myapp\ntype: shopware6\n").unwrap();
+        assert_eq!(
+            clone_cfg(&root, base),
+            shop,
+            "Shopware detected from the ddev type: default list"
+        );
+        let default = clone_cfg(&root, base);
+        assert!(
+            !default
+                .split_whitespace()
+                .any(|d| d == "public/media" || d == "public/thumbnail"),
+            "default excludes public/media and public/thumbnail"
+        );
+        let empty = format!("{base}WTO_CLONE_FROM_PRIMARY=\"\"\n");
+        assert_eq!(
+            clone_cfg(&root, &empty),
+            "",
+            "explicit empty value turns the Shopware default off"
+        );
+        let listed = format!("{base}WTO_CLONE_FROM_PRIMARY=\"public/theme\"\n");
+        assert_eq!(
+            clone_cfg(&root, &listed),
+            "public/theme",
+            "explicit list overrides the Shopware default"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

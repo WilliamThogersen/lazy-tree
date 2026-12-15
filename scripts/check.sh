@@ -11,7 +11,5 @@ echo "== cargo test"
 cargo test
 echo "== no comments"
 scripts/check-no-comments.sh
-echo "== legacy suites"
-cargo build --quiet
-tests/legacy/run.sh
+scripts/check-no-comments.sh tests
 echo "All checks passed."

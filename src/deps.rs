@@ -362,4 +362,86 @@ mod tests {
             ("vendor".into(), "composer.lock".into())
         );
     }
+
+    #[test]
+    fn nested_store_links_under_any_store_root() {
+        let store_root = Path::new("/t/store");
+        assert!(
+            is_store_link(
+                store_root,
+                "app/vendor",
+                Path::new("/t/oldstore/myapp/app/vendor-0123456789ab/app/vendor")
+            ),
+            "a nested dir linked under another store root is a store link"
+        );
+        assert!(
+            !is_store_link(
+                store_root,
+                "app/vendor",
+                Path::new("/t/not-a-store/app/vendor")
+            ),
+            "a nested foreign link is left alone"
+        );
+    }
+
+    fn git_in(dir: &Path, args: &[&str]) -> String {
+        let o = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.email=t@t.dk", "-c", "user.name=t"])
+            .args(["-c", "core.hooksPath=/dev/null"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    }
+
+    fn two_worktrees() -> (PathBuf, PathBuf, PathBuf) {
+        let base = std::env::temp_dir().join(format!("lt-deps-records-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("repo")).unwrap();
+        let base = fs::canonicalize(&base).unwrap();
+        let repo = base.join("repo");
+        git_in(&repo, &["init", "-q"]);
+        git_in(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        let (wa, wb) = (base.join("a"), base.join("b"));
+        for wt in [&wa, &wb] {
+            let path = wt.display().to_string();
+            git_in(&repo, &["worktree", "add", "-q", "--detach", &path]);
+        }
+        (base, wa, wb)
+    }
+
+    #[test]
+    fn dependency_hash_records() {
+        let (base, wa, wb) = two_worktrees();
+        fs::create_dir_all(wa.join("vendor")).unwrap();
+        fs::create_dir_all(wb.join("vendor")).unwrap();
+        record_hash(&wa, "vendor", Some(""));
+        record_hash(&wb, "vendor", Some(""));
+        let (a, b) = ("aaaaaaaaaaaa", "bbbbbbbbbbbb");
+        assert!(
+            can_seed(&wa, "vendor", a),
+            "no record: trusted (pre-1.3 dir)"
+        );
+        record_hash(&wa, "vendor", Some(a));
+        assert!(can_seed(&wa, "vendor", a), "matching record may seed");
+        assert!(
+            !can_seed(&wa, "vendor", b),
+            "a stale tree may not seed a new hash"
+        );
+        assert!(can_seed(&wb, "vendor", b), "records are per worktree");
+        assert!(
+            !git_in(&wa, &["status", "--porcelain"]).contains("wto-deps"),
+            "the record never shows in git status"
+        );
+        fs::rename(wa.join("vendor"), wa.join("vendor.old")).unwrap();
+        fs::create_dir(wa.join("vendor")).unwrap();
+        assert!(
+            can_seed(&wa, "vendor", b),
+            "a recreated dir voids its record"
+        );
+        fs::remove_dir_all(&base).unwrap();
+    }
 }

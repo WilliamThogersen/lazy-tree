@@ -1,0 +1,7 @@
+#!/bin/sh
+[ "$1 $2 $3" = "system df -v" ] || exit 1
+printf 'Local Volumes space usage:\n\nVOLUME NAME   LINKS   SIZE\n'
+printf 'measured-mariadb   1   192.2MB\nmeasured_project_mutagen   1   6.1MB\n'
+printf 'ddev-measured_redis   1   5MB\nddev-measured-snapshots   0   1.5GB\nmeasured_rabbitmq   1   2MB\n'
+printf 'measured2-mariadb   1   9MB\nunrelated   0   1MB\n\n'
+printf 'Build cache usage: 0B\n'

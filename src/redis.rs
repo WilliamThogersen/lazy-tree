@@ -359,4 +359,25 @@ mod tests {
         assert!(merged.ends_with("    post-start:\n        - exec-host: \"true\"\n"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn noops_fill_every_emptied_event() {
+        let all = "hooks:\n    post-start:\n        - exec-host: \"ddev exec -s redis redis-cli x\"\n    post-import-db:\n        - exec-host: echo imported";
+        let kept = "hooks:\n    post-import-db:\n        - exec-host: echo imported";
+        assert_eq!(
+            hooks_with_noops(all, kept),
+            "hooks:\n    post-import-db:\n        - exec-host: echo imported\n    post-start:\n        - exec-host: \"true\"\n",
+            "hooks: an event left empty gets a no-op, so DDEV replaces it"
+        );
+        assert_eq!(
+            hooks_with_noops("hooks:\n  post-start: [redis-cli x]\n", ""),
+            "hooks:\n  post-start:\n    - exec-host: \"true\"\n",
+            "hooks: 2-space indentation is kept"
+        );
+        assert_eq!(
+            hooks_with_noops("hooks:\n    post-start:\n        - exec-host: redis", ""),
+            "hooks:\n    post-start:\n        - exec-host: \"true\"\n",
+            "hooks: nothing kept at all"
+        );
+    }
 }
