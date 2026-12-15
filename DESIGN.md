@@ -91,7 +91,8 @@ What it took:
 - Bulk loading leaves change-buffer and purge work that InnoDB finishes after restart, writing to some 170 tables in
   every clone (640 MB each). The seed is built with change buffering off and frozen after a slow shutdown
   (`innodb_fast_shutdown=0`).
-- Clones run with a 16 MB redo log, no doublewrite, no performance schema and a 128 MB buffer pool.
+- Clones run with an 8 MB redo log, no doublewrite, no performance schema and a 32 MB buffer pool. The seed keeps
+  `ibdata1` at its 5 MB minimum. Measurements in `docs/benchmarks.md`.
 - DDEV rewrites `DATABASE_URL` in `.env.local` on every start; pointing a DDEV web container at a lazy-tree database
   needs the same override ddev-worktree-optimizer uses. Not done yet.
 

@@ -106,20 +106,7 @@ fn reclaim_name(ctx: &Ctx) -> Result<()> {
     if !crate::proc::on_path("ddev") {
         return Ok(());
     }
-    let list = crate::proc::Cmd::new("ddev")
-        .args(["list", "-j"])
-        .text()
-        .unwrap_or_default();
-    let json: serde_json::Value = serde_json::from_str(&list).unwrap_or_default();
-    let recorded = json
-        .get("raw")
-        .and_then(|r| r.as_array())
-        .and_then(|a| {
-            a.iter()
-                .find(|p| p.get("name").and_then(|n| n.as_str()) == Some(ctx.project_name.as_str()))
-        })
-        .and_then(|p| p.get("approot").and_then(|a| a.as_str()))
-        .map(PathBuf::from);
+    let recorded = ddev::approot_of(&ctx.project_name).map(PathBuf::from);
     let Some(recorded) = recorded.filter(|r| *r != ctx.root) else {
         return Ok(());
     };

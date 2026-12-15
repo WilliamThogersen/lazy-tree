@@ -11,7 +11,10 @@ use std::path::Path;
 use std::time::Instant;
 
 const DATADIR: &str = "/lazy-tree/data";
-const SEED_FORMAT: u32 = 4;
+const SEED_FORMAT: u32 = 6;
+const SYSTEM_TABLESPACE: &str = "--innodb-data-file-path=ibdata1:5M:autoextend";
+const AUTOEXTEND: &str = "--innodb-autoextend-increment=1";
+const REDO_CAPACITY: &str = "8388608";
 const LISTING_CAP: usize = 200_000;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -58,7 +61,7 @@ fn default_db() -> String {
     "db".into()
 }
 fn default_buffer_pool() -> String {
-    "128M".into()
+    "32M".into()
 }
 fn default_cpus() -> String {
     "2".into()
@@ -84,15 +87,23 @@ fn server_flags(buffer_pool: &str) -> Vec<String> {
     let mut f = vec![
         format!("--datadir={DATADIR}"),
         format!("--innodb-buffer-pool-size={buffer_pool}"),
+        SYSTEM_TABLESPACE.to_string(),
+        AUTOEXTEND.to_string(),
+        format!("--innodb-redo-log-capacity={REDO_CAPACITY}"),
     ];
     f.extend(
         [
             "--skip-log-bin",
             "--performance-schema=OFF",
-            "--innodb-redo-log-capacity=16M",
             "--innodb-doublewrite=OFF",
             "--max-allowed-packet=1G",
-            "--max-connections=100",
+            "--max-connections=64",
+            "--table-open-cache=512",
+            "--table-definition-cache=1024",
+            "--innodb-log-buffer-size=4M",
+            "--thread-cache-size=4",
+            "--tmp-table-size=16M",
+            "--max-heap-table-size=16M",
             "--innodb-change-buffering=none",
             "--innodb-buffer-pool-dump-at-shutdown=OFF",
             "--innodb-buffer-pool-load-at-startup=OFF",
@@ -121,7 +132,11 @@ fn seed_flags() -> Vec<String> {
     ]
     .iter()
     .map(|f| (*f).to_string())
-    .chain(std::iter::once(format!("--datadir={DATADIR}")))
+    .chain([
+        format!("--datadir={DATADIR}"),
+        SYSTEM_TABLESPACE.to_string(),
+        AUTOEXTEND.to_string(),
+    ])
     .collect()
 }
 
@@ -432,7 +447,13 @@ impl Build<'_> {
         ]);
         let mb = mb.split_whitespace().next().unwrap_or("?");
         let size = format!("{} tables, {mb} MB on disk", tables.trim());
-        mysql_root(&self.server, "mysql", "SET GLOBAL innodb_fast_shutdown = 0")?;
+        mysql_root(
+            &self.server,
+            "mysql",
+            &format!(
+                "SET GLOBAL innodb_redo_log_capacity = {REDO_CAPACITY}; SET GLOBAL innodb_fast_shutdown = 0"
+            ),
+        )?;
         docker::cmd()
             .args(["stop", "-t", "600", &self.server])
             .timeout(LONG)

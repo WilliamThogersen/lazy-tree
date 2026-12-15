@@ -1,17 +1,31 @@
 use crate::proc::Cmd;
 use anyhow::Result;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 fn git(dir: &Path) -> Cmd {
     Cmd::new("git").arg("-C").arg(dir)
 }
 
-fn rev_parse(dir: &Path, flag: &str) -> Option<String> {
-    git(dir)
+type RevParseKey = (PathBuf, &'static str);
+
+thread_local! {
+    static REV_PARSE: RefCell<HashMap<RevParseKey, Option<String>>> = RefCell::new(HashMap::new());
+}
+
+fn rev_parse(dir: &Path, flag: &'static str) -> Option<String> {
+    let key = (dir.to_path_buf(), flag);
+    if let Some(hit) = REV_PARSE.with(|m| m.borrow().get(&key).cloned()) {
+        return hit;
+    }
+    let value = git(dir)
         .args(["rev-parse", flag])
         .text()
         .ok()
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.is_empty());
+    REV_PARSE.with(|m| m.borrow_mut().insert(key, value.clone()));
+    value
 }
 
 pub fn toplevel(dir: &Path) -> Option<PathBuf> {

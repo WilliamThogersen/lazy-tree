@@ -75,8 +75,8 @@ pub fn mysql_text(container: &str, db: &str, extra: &[&str], sql: &str) -> Optio
 }
 
 pub fn wait_mysql(container: &str, secs: u64) -> bool {
-    for _ in 0..secs {
-        if ok(&[
+    wait_until(secs, || {
+        ok(&[
             "exec",
             container,
             "mysqladmin",
@@ -84,20 +84,18 @@ pub fn wait_mysql(container: &str, secs: u64) -> bool {
             "-uroot",
             "-proot",
             "--silent",
-        ]) {
-            return true;
-        }
-        sleep(Duration::from_secs(1));
-    }
-    false
+        ])
+    })
 }
 
+const POLLS_PER_SECOND: u64 = 10;
+
 pub fn wait_until(secs: u64, check: impl Fn() -> bool) -> bool {
-    for _ in 0..secs {
+    for _ in 0..secs.saturating_mul(POLLS_PER_SECOND) {
         if check() {
             return true;
         }
-        sleep(Duration::from_secs(1));
+        sleep(Duration::from_millis(1000 / POLLS_PER_SECOND));
     }
     check()
 }

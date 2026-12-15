@@ -1964,7 +1964,7 @@ JSON
   is "deploy: copies the missing files, also inside mapped folders" "yes yes yes" \
     "$([ -f "$dep/bin/magento" ] && echo yes) $(grep -q 'base index' "$dep/pub/index.php" && echo yes) $([ -f "$dep/dev/tools/a.php" ] && echo yes)"
   is "deploy: never overwrites a file that exists" "repo htaccess" "$(cat "$dep/.htaccess")"
-  is "deploy: applies the package's chmod list" "755" "$(stat -f %Lp "$dep/bin/magento" 2>/dev/null || stat -c %a "$dep/bin/magento")"
+  is "deploy: applies the package's chmod list" "755" "$(stat -c %a "$dep/bin/magento" 2>/dev/null || stat -f %Lp "$dep/bin/magento")"
   case "$out" in *"deployed 3 Magento base file(s)"*) ok "deploy: says how many it copied" ;; *) bad "deploy count" "deployed 3" "$out" ;; esac
   out="$(cd "$dep" && php .ddev/wto-magento-deploy.php 2>&1)"
   case "$out" in *"deployed 0 Magento base file(s)"*) ok "deploy: a second run copies nothing" ;; *) bad "deploy rerun" "deployed 0" "$out" ;; esac

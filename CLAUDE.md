@@ -29,6 +29,8 @@ and so on). They are the behaviour contract.
 
 ## Deliberate differences from the bash plugin
 
+- `tests/legacy/test.sh` reads a file mode with `stat -c` first, then BSD `stat -f`, so it runs on Linux CI. GNU
+  `stat -f` succeeds with file system output.
 - Messages name `lazy-tree db ...` instead of `hub-db ...`. The test copies match the
   new wording.
 - A linked worktree of a repo that has not opted in gets the same defaults as an

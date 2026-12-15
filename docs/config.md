@@ -92,7 +92,7 @@ layer.
 | `engine` | `mirror.gcr.io/library/mysql:8.0` | Server image for the seed and every worktree |
 | `loader` | `mydumper/mydumper:latest` | Image that runs `myloader` |
 | `name`, `user`, `password` | `db` | Database and credentials in the seed |
-| `buffer_pool` | `128M` | InnoDB buffer pool per worktree |
+| `buffer_pool` | `32M` | InnoDB buffer pool per worktree. Reads of the seed are served from the page cache all worktrees share, so a bigger pool mostly duplicates it (see `docs/benchmarks.md`) |
 | `cpus` | `"2"` | CPU limit per worktree database |
 | `schema_only` | `[]` | Tables loaded without rows. `*` wildcards; a leading `!` takes matches back out |
 | `skip_data_file` | none | Repo file with one table pattern per line, added to `schema_only` |

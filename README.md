@@ -29,6 +29,8 @@ this:
 | DDEV name and URLs | collide with the primary | `shop-feature-a.ddev.site`, one per storefront domain |
 
 Measured on Kiri (Docker on macOS) with MySQL 8.0. The seed was built from the shop's mydumper image in 23 s.
+Since then a worktree database starts in about 0.7 s and uses about 87 MiB of RAM. How close that is to the floor,
+and reads and writes against plain Docker: [`docs/benchmarks.md`](docs/benchmarks.md).
 
 ## How
 
@@ -118,6 +120,8 @@ agents to move to `image` before a migration, so a schema change never lands in 
 - **Proven rules.** NASA/JPL's "Power of 10", read for a CLI. See [`docs/code-rules.md`](docs/code-rules.md).
 - **Strict lints.** `clippy::pedantic` with zero warnings, no `unsafe`, no `unwrap`, no recursion, and no function
   longer than 60 lines.
+- **Measured against the floor.** Start time, disk, RAM and I/O next to what Docker and MySQL allow at minimum, with
+  the scripts to repeat it. See [`docs/benchmarks.md`](docs/benchmarks.md).
 - **A behaviour contract.** 696 checks from the bash plugin it replaces run against the binary on every push,
   alongside the Rust unit tests.
 

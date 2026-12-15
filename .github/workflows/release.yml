@@ -83,6 +83,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      HAS_TAP_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
@@ -105,6 +107,7 @@ jobs:
           gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-from-tag --verify-tag
 
       - name: Check out the Homebrew tap
+        if: env.HAS_TAP_KEY == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: WilliamThogersen/homebrew-tap
@@ -112,6 +115,7 @@ jobs:
           path: tap
 
       - name: Update the Homebrew formula
+        if: env.HAS_TAP_KEY == 'true'
         run: |
           version="${GITHUB_REF_NAME#v}"
           sha() { sha256sum "dist/$1.tar.gz" | cut -d ' ' -f 1; }

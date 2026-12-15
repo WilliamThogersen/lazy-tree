@@ -12,6 +12,7 @@ pub const SHORT: Duration = Duration::from_secs(60);
 pub const LONG: Duration = Duration::from_hours(2);
 pub const INTERACTIVE: Duration = Duration::from_hours(24);
 const POLL: Duration = Duration::from_millis(20);
+const FIRST_POLL: Duration = Duration::from_millis(1);
 const READ_CHUNK: usize = 16 * 1024;
 
 #[derive(Debug, Clone)]
@@ -198,11 +199,13 @@ fn join(handle: Option<JoinHandle<Vec<u8>>>) -> Vec<u8> {
 
 fn wait(child: &mut Child, timeout: Duration) -> Result<(Option<ExitStatus>, bool)> {
     let deadline = Instant::now() + timeout;
+    let mut nap = FIRST_POLL;
     while Instant::now() < deadline {
         if let Some(status) = child.try_wait()? {
             return Ok((Some(status), false));
         }
-        sleep(POLL);
+        sleep(nap);
+        nap = (nap * 2).min(POLL);
     }
     let _ = child.kill();
     let status = child.wait().ok();
