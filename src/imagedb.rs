@@ -11,7 +11,7 @@ use std::path::Path;
 use std::time::Instant;
 
 const DATADIR: &str = "/lazy-tree/data";
-const SEED_FORMAT: u32 = 6;
+const SEED_FORMAT: u32 = 7;
 const SYSTEM_TABLESPACE: &str = "--innodb-data-file-path=ibdata1:5M:autoextend";
 const AUTOEXTEND: &str = "--innodb-autoextend-increment=1";
 const REDO_CAPACITY: &str = "8388608";
@@ -354,6 +354,57 @@ fn wait_ready(container: &str, secs: u64) -> Result<()> {
     bail!("{container} not ready after {secs}s:\n{logs}")
 }
 
+const UNDO_SPACES: [&str; 2] = ["innodb_undo_001", "innodb_undo_002"];
+const UNDO_SPARE: &str = "lt_undo_swap";
+const UNDO_WAIT_SECS: u64 = 120;
+
+fn undo_empty(server: &str, space: &str) -> bool {
+    mysql_root(
+        server,
+        "mysql",
+        &format!("SELECT STATE FROM information_schema.INNODB_TABLESPACES WHERE NAME = '{space}'"),
+    )
+    .is_ok_and(|state| state.trim() == "empty")
+}
+
+fn cycle_undo(server: &str, space: &str) -> bool {
+    mysql_root(
+        server,
+        "mysql",
+        &format!("ALTER UNDO TABLESPACE {space} SET INACTIVE"),
+    )
+    .is_ok()
+        && docker::wait_until(UNDO_WAIT_SECS, || undo_empty(server, space))
+}
+
+fn shrink_undo(server: &str) {
+    let created = mysql_root(
+        server,
+        "mysql",
+        &format!(
+            "SET GLOBAL innodb_undo_log_truncate = ON; CREATE UNDO TABLESPACE {UNDO_SPARE} ADD DATAFILE '{UNDO_SPARE}.ibu'"
+        ),
+    );
+    if created.is_err() {
+        return;
+    }
+    for space in UNDO_SPACES {
+        let _ = cycle_undo(server, space);
+        let _ = mysql_root(
+            server,
+            "mysql",
+            &format!("ALTER UNDO TABLESPACE {space} SET ACTIVE"),
+        );
+    }
+    if cycle_undo(server, UNDO_SPARE) {
+        let _ = mysql_root(
+            server,
+            "mysql",
+            &format!("DROP UNDO TABLESPACE {UNDO_SPARE}"),
+        );
+    }
+}
+
 struct Build<'a> {
     cfg: &'a ImageCfg,
     root: &'a Path,
@@ -457,6 +508,7 @@ impl Build<'_> {
         ]);
         let mb = mb.split_whitespace().next().unwrap_or("?");
         let size = format!("{} tables, {mb} MB on disk", tables.trim());
+        shrink_undo(&self.server);
         mysql_root(
             &self.server,
             "mysql",
@@ -625,6 +677,9 @@ fn claim_spare(root: &Path, name: &str, image: &str) -> bool {
         return false;
     }
     let file = claims_file();
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
     crate::registry::drop_where(&file, 0, name);
     crate::registry::append(&file, &[name, &root.display().to_string()]);
     true

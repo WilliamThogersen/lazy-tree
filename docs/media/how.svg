@@ -8,7 +8,7 @@
     <text x="255" y="54" text-anchor="middle" font-size="11" fill="#f5c2e7">seed once</text>
     <rect x="296" y="34" width="430" height="62" rx="9" fill="#45475a" stroke="#cba6f7"/>
     <text x="511" y="60" text-anchor="middle" font-weight="600">seed image  lazy-tree/shop-seed:&lt;hash&gt;</text>
-    <text x="511" y="80" text-anchor="middle" fill="#a6adc8">full catalog, orders and logs as structure only: 0.38 GB</text>
+    <text x="511" y="80" text-anchor="middle" fill="#a6adc8">full catalog, orders and logs as structure only: about 1 GB</text>
     <g>
       <rect x="296" y="150" width="130" height="58" rx="9" fill="#313244" stroke="#a6e3a1"/>
       <text x="361" y="174" text-anchor="middle" font-weight="600">feature-a</text>
@@ -32,7 +32,7 @@
     <text x="125" y="174" text-anchor="middle" font-weight="600">vendor, node_modules</text>
     <text x="125" y="194" text-anchor="middle" fill="#a6adc8">one per lockfile hash</text>
     <text x="125" y="236" text-anchor="middle" fill="#89b4fa" font-size="12">cloned into each checkout</text>
-    <text x="380" y="292" text-anchor="middle" fill="#bac2de" font-size="14">5 worktrees: about 1 GB of databases instead of 5 x 14.3 GB</text>
+    <text x="380" y="292" text-anchor="middle" fill="#bac2de" font-size="14">5 worktrees: about 1.5 GB of databases instead of 5 x 14.3 GB</text>
   </g>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">

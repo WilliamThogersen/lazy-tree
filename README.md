@@ -38,7 +38,7 @@ lazy-tree treats every worktree as a small difference from one shared starting p
 3. **Start before anyone asks.** One ready server per seed waits (the *spare*). A new worktree renames it to its own
    and is done; a new spare starts in the background.
 4. **Stop what nobody uses.** A worktree whose database has been quiet for 20 minutes is stopped. Its data stays; it
-   is back in 0.2 s when the next command needs it.
+   is back in under a second (0.75 s for a shop database) when the next command needs it.
 5. **Share what is identical.** `vendor/` and `node_modules/` are stored once per lockfile and cloned copy-on-write.
    Media is linked.
 
@@ -74,12 +74,30 @@ in `bench/`. Where 100x is impossible, the floor is shown with the reason. The f
 
 | Per extra worktree | Without lazy-tree | With lazy-tree | Better by |
 |---|---|---|---|
-| Database on disk | 14.3 GB | 113 MB on a shared 0.38 GB seed | **127x** |
+| Database on disk | 14.3 GB | 102 MB on a shared 1 GB seed | **140x** |
 | `vendor/`, `node_modules/` | a full copy | one copy per lockfile | |
 | DDEV name and URLs | collide with the primary | `shop-feature-a.ddev.site`, one per storefront | |
 
-Seed built from the shop's mydumper image in 23 s. Measured before the tuning below, which took the per-worktree
-disk from 106 MB to 93 MB on the test shop.
+Seed built from the shop's mydumper image in 27 s; it is shared by every worktree, so ten worktrees cost about
+2 GB instead of 143 GB.
+
+### Ten agents on the production shop
+
+Ten worktrees of the same Shopware 6 shop, each with its own copy of the real database (488 tables, seed built from
+the shop's mydumper image in 27 s), on a machine already running two full DDEV shops:
+
+| | Measured |
+|---|---|
+| New worktree database | 318 to 394 ms each, all ten from the warm spare |
+| Disk per worktree | 102 MB (134 MB before the seed's undo logs were shrunk) |
+| RAM per worktree database | 100 to 115 MiB, 0.3 to 0.5 % CPU idle |
+| All ten plus the spare | about 1.2 GB of RAM |
+| A migration (`ALTER TABLE product`) in one worktree | 306 ms, invisible to the other nine |
+| `lazy-tree idle --minutes 0 --apply` | stopped all eleven |
+| Waking one | 0.71 to 0.77 s, the migration still there |
+
+Not tested yet: ten full storefronts, with DDEV's web container per worktree. The databases above are what
+lazy-tree runs; the web containers are DDEV's own.
 
 ### Speed: a new worktree database
 
@@ -101,9 +119,10 @@ The spare moves that start out of the way. What is left is nine child processes 
 | | Without lazy-tree | With lazy-tree | Floor |
 |---|---|---|---|
 | Disk, test shop | 1417 MB | 93 MB (**15x**) | 93 MB: files `mysqld` rewrites on every start |
+| Disk, production shop | 14.3 GB | 102 MB (**140x**) | the same files; its data dictionary is 40 MB |
 | Disk, Postgres test table | 93 MB full copy | 19 MB | |
 | RAM, active MySQL | 56 to 122 MiB (DDEV's `db`) | 87 MiB | a running `mysqld`; 100x less is impossible |
-| RAM, idle worktree | 56 to 122 MiB, always on | **0** after `lazy-tree idle` | |
+| RAM, idle worktree | 56 to 122 MiB, always on | **0** after `lazy-tree idle`, back in 0.75 s | |
 | Reads and writes | named volume | within 7 % | same disk, same speed |
 | First write to a table | | 3.5 to 6 s per GB, once | the file is copied into the layer |
 
@@ -273,7 +292,7 @@ lazy-tree idle --minutes 20 --watch &    # stop databases nobody has touched for
 ```
 
 A stopped worktree keeps its data and costs no RAM or CPU. The next `ddev start` or `lazy-tree service up` brings it
-back in about 0.2 s.
+back in about 0.75 s (MySQL) or 0.2 s (Postgres).
 
 ## With AI agents
 

@@ -65,3 +65,5 @@ The only way a `Result` is discarded is `let _ =`, and only for these:
   A failure leaves something for `lazy-tree prune` and never breaks the run.
 - `docker start` or `rm` on a container that is checked again right after.
 - `write!` into a `String`, which cannot fail.
+- Shrinking the undo tablespaces before a seed is frozen. A seed that keeps them large
+  still works; each worktree only copies more.

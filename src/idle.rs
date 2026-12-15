@@ -82,17 +82,28 @@ fn save(state: &BTreeMap<String, Seen>) {
 }
 
 fn running() -> Vec<(String, PathBuf)> {
+    let claims = crate::imagedb::claims_file();
     docker::text(&[
         "ps",
-        "--filter",
-        "label=lazy-tree.worktree",
         "--format",
-        "{{.Names}}\t{{.Label \"lazy-tree.worktree\"}}",
+        "{{.Names}}\t{{.Label \"lazy-tree.worktree\"}}\t{{.Label \"lazy-tree.spare\"}}",
     ])
     .lines()
     .take(MAX_CONTAINERS)
-    .filter_map(|l| l.split_once('\t'))
-    .map(|(n, w)| (n.to_string(), PathBuf::from(w)))
+    .filter_map(|l| {
+        let mut f = l.split('\t');
+        let name = f.next()?.to_string();
+        let worktree = f.next().unwrap_or_default();
+        let spare = f.next().unwrap_or_default();
+        if !worktree.is_empty() {
+            return Some((name, PathBuf::from(worktree)));
+        }
+        if spare.is_empty() {
+            return None;
+        }
+        let claim = crate::registry::first_where(&claims, 0, &name)?;
+        Some((name, PathBuf::from(crate::registry::field(&claim, 1))))
+    })
     .collect()
 }
 

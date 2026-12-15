@@ -74,7 +74,7 @@ older worktrees are told how many migrations they are behind.
 
 | | Before | With lazy-tree |
 |---|---|---|
-| database per checkout | 14.3 GB | seed 0.38 GB, shared |
+| database per checkout | 14.3 GB | seed about 1 GB on disk, shared |
 | seed build | | 20-35 s from the registry mydumper image |
 | new worktree database | | ready in 0-2 s |
 | disk per worktree database | 14.3 GB | about 113 MB |

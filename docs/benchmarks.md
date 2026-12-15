@@ -146,7 +146,7 @@ should cost a fraction of that; not measured yet.
 |---|---|
 | DDEV's own `db` container, measured idle on this machine | 56 to 122 MiB |
 | A lazy-tree worktree database | about 87 MiB |
-| A worktree database after `lazy-tree idle --apply` | **0**, back in 0.2 s |
+| A worktree database after `lazy-tree idle --apply` | **0**, back in 0.75 s (MySQL) |
 | The spare | about 87 MiB, one per seed, only with `spare = true` |
 | `lazy-tree` itself while it runs | 3.4 MB peak, gone when it exits |
 | `lazy-tree` itself between runs | 0: it is a command, not a daemon |
