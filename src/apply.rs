@@ -48,7 +48,7 @@ fn resolve_root(target: &Path) -> Result<Option<PathBuf>> {
     let Some(root) = git::toplevel(target) else {
         return Ok(None);
     };
-    if !root.join(".ddev").is_dir() {
+    if !root.join(".ddev").is_dir() && settings::config_file(&root).is_none() {
         return Ok(None);
     }
     if wexo_cli_managed(&root) {
@@ -201,6 +201,52 @@ fn finish_search_and_ports(ctx: &Ctx, o: &mut DbOutcome) {
     }
 }
 
+fn run_plain(ctx: &Ctx, opts: &Options) -> Result<()> {
+    if ctx.is_worktree && ctx.settings.mode != DbMode::Off {
+        out::warn(&format!(
+            "db.mode = \"{}\" needs DDEV; without it, add the database as a [[service]] (see docs/config.md)",
+            ctx.settings.mode.as_str()
+        ));
+    }
+    let mut mounts: Vec<String> = Vec::new();
+    deps::unshare_old_links(ctx);
+    deps::shared(ctx, &mut mounts)?;
+    files::from_primary(ctx, &mut mounts);
+    let started = if ctx.is_worktree {
+        let env = ctx.env_rel();
+        crate::services::apply(&ctx.root, &ctx.settings, &env, opts.reclone)?.started
+    } else {
+        0
+    };
+    out::log(&format!(
+        "applied: deps={} services={started}",
+        mounts.len()
+    ));
+    Ok(())
+}
+
+fn ddev_services(ctx: &Ctx, o: &mut dbstep::DbOutcome, reclone: bool) -> Result<()> {
+    if ctx.is_worktree {
+        let env = ctx.env_rel();
+        o.services = crate::services::apply(&ctx.root, &ctx.settings, &env, reclone)?;
+        if o.services.started > 0 {
+            out::log(&format!(
+                "services: {} running on their seeds",
+                o.services.started
+            ));
+        }
+        o.compose.omit_db |= o.services.replaces_db();
+    }
+    let replaced = crate::compose::write_services_override(&ctx.root, &o.services.other_replaced());
+    if !replaced.is_empty() {
+        out::log(&format!(
+            "switched off in this worktree: {} (its [[service]] is used)",
+            replaced.join(" ")
+        ));
+    }
+    Ok(())
+}
+
 pub fn run(target: &Path, opts: &Options) -> Result<()> {
     let Some(root) = resolve_root(target)? else {
         return Ok(());
@@ -209,6 +255,9 @@ pub fn run(target: &Path, opts: &Options) -> Result<()> {
     let Some(mut ctx) = context(&root, mode_override.as_deref())? else {
         return Ok(());
     };
+    if !root.join(".ddev").is_dir() {
+        return run_plain(&ctx, opts);
+    }
     mutagen::ensure_git_exclude(&root);
     if ctx.is_worktree {
         cleanup::project_register(&root, &ctx.project_name);
@@ -221,13 +270,7 @@ pub fn run(target: &Path, opts: &Options) -> Result<()> {
     deps::mount_only(&ctx, &mut mounts)?;
     files::from_primary(&ctx, &mut mounts);
     let mut o = dbstep::run(&mut ctx, opts.reclone)?;
-    if ctx.is_worktree {
-        let env = ctx.env_rel();
-        let started = crate::services::apply(&ctx.root, &ctx.settings, &env, opts.reclone)?;
-        if started > 0 {
-            out::log(&format!("services: {started} running on their seeds"));
-        }
-    }
+    ddev_services(&ctx, &mut o, opts.reclone)?;
     dbstep::domains(&ctx, &o)?;
     dbstep::magento_files(&ctx, &o)?;
     restore_services(&ctx, &o);

@@ -6,9 +6,9 @@
 </p>
 
 <p align="center">
-  <b>Ten agents, ten git worktrees, one DDEV project, and one database's worth of disk.</b><br>
-  Every worktree gets its own DDEV name, its own hostnames, its own database and the primary's dependencies, and pays
-  only for what it changes.
+  <b>Ten agents, ten git worktrees, one project, and one database's worth of disk.</b><br>
+  Every worktree gets its own database and services, the primary's dependencies and, with DDEV, its own name and
+  hostnames. It pays only for what it changes.
 </p>
 
 <p align="center">
@@ -95,7 +95,8 @@ ddev start
 | Command | Does |
 |---|---|
 | `lazy-tree init` | Write `.lazy-tree.toml`, or convert a `ddev-worktree-optimizer` config |
-| `lazy-tree ddev apply [--db-mode M]` | Prepare a checkout: name, hostnames, deps, files, database, services |
+| `lazy-tree up` | Prepare a checkout: deps, files and services. In a DDEV project also name, hostnames and database |
+| `lazy-tree ddev apply [--db-mode M]` | The same, with a one-off database mode; what the Claude Code hook runs |
 | `lazy-tree status [--json]` | Every checkout with its database, state and port |
 | `lazy-tree db cli\|dump\|import\|reclone\|reseed\|port` | The checkout's database |
 | `lazy-tree service up\|stop\|rm\|reclone\|seed\|list [name]` | The checkout's `[[service]]` containers, any image |
@@ -158,6 +159,19 @@ export = { REDIS_URL = "redis://127.0.0.1:{{host_port}}" }
 ```
 
 Every worktree starts with the same 100,000 keys and about 17 MiB of RAM, and writes stay in that worktree.
+
+### The same Postgres inside DDEV
+
+Add two keys and DDEV's web container uses the worktree's own Postgres instead of DDEV's `db`:
+
+```toml
+ddev_replaces = ["db"]
+web_env = { DATABASE_URL = "postgres://app:app@{{host}}:{{port}}/app" }
+```
+
+`lazy-tree ddev apply` (or the hook, before `ddev start`) switches `db` off in the worktree, puts `DATABASE_URL` in
+the web container's environment and starts the service on DDEV's network. The worktree then runs one DDEV container,
+`web`, plus a database that costs what it changes.
 
 ### A DDEV shop with a production-sized MySQL
 

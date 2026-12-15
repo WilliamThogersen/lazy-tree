@@ -125,6 +125,8 @@ worktree changes. Works with or without DDEV.
 | `seed` | `[]` | Commands run in the container, in order, to fill it. `/lazy-tree/seed` is removed before the commit |
 | `export` | `{}` | Env vars written to `env_file`. `{{host}}` is the container name (for other containers on `ddev_default`), `{{port}}` the container port, `{{host_port}}` the published port on `127.0.0.1` |
 | `env_file` | `db.env_file`, else `.env` | Where `export` goes |
+| `web_env` | `{}` | DDEV only: set in the worktree's web container through `web_environment`. Real env vars win over `.env` in Symfony and Laravel, so DDEV's own `.env` handling cannot undo them. Use `{{host}}:{{port}}` here |
+| `ddev_replaces` | `[]` | DDEV only: DDEV services this one takes over in a worktree, such as `["db"]` or `["redis"]`. They are switched off there; `db` also turns off DDEV's settings management |
 | `mode` | `layer` | `layer` or `off` |
 | `cpus`, `memory` | `"2"`, none | Docker limits per worktree |
 | `ready_timeout_secs` | `120` | |

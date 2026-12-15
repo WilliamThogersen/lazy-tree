@@ -1,5 +1,5 @@
 class LazyTree < Formula
-  desc "Many cheap git worktrees of one DDEV project, each with its own database"
+  desc "Many cheap git worktrees of one project, each with its own database"
   homepage "https://github.com/WilliamThogersen/lazy-tree"
   version "@VERSION@"
   license "MIT"

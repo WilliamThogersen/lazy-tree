@@ -42,8 +42,20 @@ pub fn write_pma_override(root: &Path, container: &str) -> bool {
     std::fs::write(&path, text).is_ok()
 }
 
+pub fn services_path(root: &Path) -> PathBuf {
+    root.join(".ddev")
+        .join("docker-compose.zz-worktree-services.yaml")
+}
+
 pub fn write_idle_override(root: &Path, wanted: &[String]) -> Vec<String> {
-    let path = idle_path(root);
+    write_profile_override(&idle_path(root), root, wanted)
+}
+
+pub fn write_services_override(root: &Path, wanted: &[String]) -> Vec<String> {
+    write_profile_override(&services_path(root), root, wanted)
+}
+
+fn write_profile_override(path: &Path, root: &Path, wanted: &[String]) -> Vec<String> {
     let defined = ddev::compose_services(root);
     let dependents = ddev::db_dependents(root);
     let mut off: Vec<String> = Vec::new();
@@ -53,7 +65,7 @@ pub fn write_idle_override(root: &Path, wanted: &[String]) -> Vec<String> {
         }
     }
     if off.is_empty() {
-        fsx::remove_file(&path);
+        fsx::remove_file(path);
         return off;
     }
     let mut text = "services:\n".to_string();
@@ -63,7 +75,7 @@ pub fn write_idle_override(root: &Path, wanted: &[String]) -> Vec<String> {
             let _ = writeln!(text, "    depends_on: !reset []");
         }
     }
-    let _ = std::fs::write(&path, text);
+    let _ = std::fs::write(path, text);
     off
 }
 

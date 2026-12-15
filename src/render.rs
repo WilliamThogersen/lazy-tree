@@ -50,9 +50,13 @@ pub fn local_config(ctx: &Ctx, o: &DbOutcome) {
     if o.shared.redis {
         out.push_str(&redis_hooks(ctx));
     }
-    if o.shopware_domains || ctx.settings.mode == DbMode::Image && ctx.is_worktree {
+    if o.shopware_domains
+        || ctx.settings.mode == DbMode::Image && ctx.is_worktree
+        || o.services.replaces_db()
+    {
         out.push_str("disable_settings_management: true\n");
     }
+    out.push_str(&web_environment(&o.services.web_env));
     if ctx.settings.flag("WTO_SHARE_DEPS") {
         let uploads = ctx.settings.list("WTO_UPLOAD_DIRS");
         if uploads.is_empty() {
@@ -65,6 +69,18 @@ pub fn local_config(ctx: &Ctx, o: &DbOutcome) {
         }
     }
     let _ = std::fs::write(ctx.root.join(".ddev").join("config.local.yaml"), out);
+}
+
+pub fn web_environment(vars: &[String]) -> String {
+    if vars.is_empty() {
+        return String::new();
+    }
+    let mut text = "web_environment:\n".to_string();
+    for v in vars {
+        let quoted = v.replace('\\', "\\\\").replace('"', "\\\"");
+        let _ = writeln!(text, "    - \"{quoted}\"");
+    }
+    text
 }
 
 fn mounted_dirs(text: &str) -> Vec<String> {
@@ -166,6 +182,15 @@ pub fn hooks_config(ctx: &Ctx, o: &DbOutcome) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn web_environment_quotes_values() {
+        assert_eq!(web_environment(&[]), "");
+        assert_eq!(
+            web_environment(&["A=x\"y".to_string()]),
+            "web_environment:\n    - \"A=x\\\"y\"\n"
+        );
+    }
 
     #[test]
     fn reads_mounted_dirs() {

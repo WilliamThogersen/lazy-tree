@@ -44,6 +44,10 @@ pub struct Service {
     pub export: BTreeMap<String, String>,
     #[serde(default)]
     pub env_file: Option<String>,
+    #[serde(default)]
+    pub web_env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub ddev_replaces: Vec<String>,
     #[serde(default = "default_mode")]
     pub mode: String,
     #[serde(default = "default_cpus")]
@@ -428,21 +432,25 @@ pub fn render(template: &str, vars: &[(&str, String)]) -> String {
     s
 }
 
-fn export(root: &Path, svc: &Service, name: &str, default_env: &str) -> Result<()> {
-    if svc.export.is_empty() {
-        return Ok(());
-    }
+fn placeholders(svc: &Service, name: &str) -> [(&'static str, String); 4] {
     let port = svc.port.map_or_default(|p| p.to_string());
     let host_port = svc
         .port
         .and_then(|p| host_port(name, p))
         .unwrap_or_default();
-    let vars = [
+    [
         ("host", name.to_string()),
         ("port", port),
         ("host_port", host_port),
         ("container", name.to_string()),
-    ];
+    ]
+}
+
+fn export(root: &Path, svc: &Service, name: &str, default_env: &str) -> Result<()> {
+    if svc.export.is_empty() {
+        return Ok(());
+    }
+    let vars = placeholders(svc, name);
     let pairs: Vec<(&str, String)> = svc
         .export
         .iter()
@@ -452,14 +460,42 @@ fn export(root: &Path, svc: &Service, name: &str, default_env: &str) -> Result<(
     envfile::set(&file, &pairs).with_context(|| format!("cannot write {}", file.display()))
 }
 
-pub fn apply(root: &Path, s: &Settings, default_env: &str, fresh: bool) -> Result<usize> {
-    let mut started = 0;
+#[derive(Debug, Default, Clone)]
+pub struct Applied {
+    pub started: usize,
+    pub replaces: Vec<String>,
+    pub web_env: Vec<String>,
+}
+
+impl Applied {
+    pub fn replaces_db(&self) -> bool {
+        self.replaces.iter().any(|r| r == "db")
+    }
+
+    pub fn other_replaced(&self) -> Vec<String> {
+        self.replaces
+            .iter()
+            .filter(|r| *r != "db")
+            .cloned()
+            .collect()
+    }
+}
+
+pub fn apply(root: &Path, s: &Settings, default_env: &str, fresh: bool) -> Result<Applied> {
+    let mut done = Applied::default();
     for svc in of(s)?.iter().filter(|v| v.mode == "layer") {
         let name = up(root, svc, fresh)?;
         export(root, svc, &name, default_env)?;
-        started += 1;
+        let vars = placeholders(svc, &name);
+        done.web_env.extend(
+            svc.web_env
+                .iter()
+                .map(|(k, v)| format!("{k}={}", render(v, &vars))),
+        );
+        done.replaces.extend(svc.ddev_replaces.iter().cloned());
+        done.started += 1;
     }
-    Ok(started)
+    Ok(done)
 }
 
 fn pick<'a>(list: &'a [Service], only: Option<&str>) -> Result<Vec<&'a Service>> {

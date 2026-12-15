@@ -47,7 +47,7 @@ use std::process::ExitCode;
 #[command(
     name = "lazy-tree",
     version,
-    about = "Many cheap worktrees of one DDEV project"
+    about = "Many cheap git worktrees of one project: shared dependencies and a copy-on-write database or service per worktree"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -61,6 +61,12 @@ enum Command {
         path: PathBuf,
         #[arg(long)]
         force: bool,
+    },
+    Up {
+        #[arg(long)]
+        reclone: bool,
+        #[arg(default_value = ".")]
+        dir: PathBuf,
     },
     Ddev {
         #[command(subcommand)]
@@ -188,31 +194,38 @@ fn service(dir: Option<PathBuf>, verb: &str, name: Option<&str>) -> Result<()> {
     services::command(&root, &s, verb, name)
 }
 
+fn ddev_cmd(command: DdevCmd) -> Result<()> {
+    let DdevCmd::Apply {
+        db_mode,
+        isolated_db,
+        reclone_db,
+        dir,
+    } = command;
+    let mode = if isolated_db {
+        Some("isolated".to_string())
+    } else {
+        db_mode
+    };
+    apply::run(
+        &absolute(&dir),
+        &apply::Options {
+            mode,
+            reclone: reclone_db,
+        },
+    )
+}
+
 fn run(cli: Cli) -> Result<i32> {
     match cli.command {
         Command::Init { path, force } => init::run(&absolute(&path), force)?,
-        Command::Ddev {
-            command:
-                DdevCmd::Apply {
-                    db_mode,
-                    isolated_db,
-                    reclone_db,
-                    dir,
-                },
-        } => {
-            let mode = if isolated_db {
-                Some("isolated".to_string())
-            } else {
-                db_mode
-            };
-            apply::run(
-                &absolute(&dir),
-                &apply::Options {
-                    mode,
-                    reclone: reclone_db,
-                },
-            )?;
-        }
+        Command::Ddev { command } => ddev_cmd(command)?,
+        Command::Up { reclone, dir } => apply::run(
+            &absolute(&dir),
+            &apply::Options {
+                mode: None,
+                reclone,
+            },
+        )?,
         Command::Hook => return Ok(hook::run()),
         Command::Status { json, path } => status::run(&absolute(&path), json)?,
         Command::Doctor { json } => {

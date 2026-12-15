@@ -30,6 +30,7 @@ pub struct DbOutcome {
     pub shared: Shared,
     pub compose: ComposeState,
     pub search_off: bool,
+    pub services: crate::services::Applied,
 }
 
 pub fn db_name(root: &Path, s: &Settings) -> String {
