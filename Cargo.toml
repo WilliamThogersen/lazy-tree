@@ -1,6 +1,6 @@
 [package]
 name = "lazy-tree"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 description = "Many cheap git worktrees of one project: shared deps, and a database or service per worktree that costs only what it changes. DDEV optional"
 license = "MIT"
