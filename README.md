@@ -352,10 +352,31 @@ lazy-tree idle --minutes 20 --watch &    # stop databases nobody has touched for
 A stopped worktree keeps its data and costs no RAM or CPU. The next `ddev start` or `lazy-tree service up` brings it
 back in about 0.75 s (MySQL) or 0.2 s (Postgres).
 
+## Cleaning up after itself
+
+Nothing a worktree starts is left running or left behind, at four levels:
+
+| When | What runs | What happens |
+|---|---|---|
+| An agent's Claude Code session ends | the plugin's `SessionEnd` hook: `lazy-tree down` | The worktree's databases, services and DDEV project stop. Data is kept, and the next `lazy-tree up` or `ddev start` brings it back. |
+| Nobody has touched a worktree for 20 minutes | `lazy-tree idle --watch --apply` | Its containers stop. |
+| A worktree is done | `lazy-tree rm --worktree` | Its containers, volumes and DDEV project are removed, then the checkout. A checkout with uncommitted changes, and the primary, are refused. |
+| A worktree was deleted some other way | `lazy-tree prune --apply`, every hour with `--prune` | Containers, volumes, DDEV projects, store entries, redis pairs, vhosts, search indices and seed images nothing uses any more are removed. |
+
+One command keeps the last two running in the background, and starts them again at login:
+
+```sh
+brew services start lazy-tree    # lazy-tree idle --watch --apply --prune
+```
+
+The agent guide that `lazy-tree init` writes into `AGENTS.md` tells agents to run `lazy-tree down` when they pause and
+`lazy-tree rm --worktree` when their work is merged.
+
 ## With AI agents
 
 The bundled Claude Code plugin (`plugin/`) runs `lazy-tree hook` before every `ddev start`, `ddev restart` and
-`ddev config` an agent runs, so a fresh worktree is ready without anyone remembering a setup step. Its skill tells
+`ddev config` an agent runs, so a fresh worktree is ready without anyone remembering a setup step. When the session
+ends, it stops the worktree again. Its skill tells
 agents to move to `image` before a migration, so a schema change never lands in a database other worktrees use.
 
 ```sh

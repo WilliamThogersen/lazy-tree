@@ -21,6 +21,10 @@ Rules:
   `lazy-tree ddev apply --db-mode image .` before a migration.
 - `lazy-tree db reclone` gives the worktree a fresh database from the seed in seconds.
 - Leave `vendor`, `node_modules` and generated files under `.ddev/` to lazy-tree.
-- After removing a worktree: `lazy-tree prune --apply`.
+- When you are done with a worktree for now: `lazy-tree down` stops its databases,
+  services and DDEV project and keeps the data.
+- When the work is merged or abandoned: `lazy-tree rm --worktree` removes its
+  containers, volumes and DDEV project, then the checkout. It refuses a checkout with
+  uncommitted changes and the primary checkout.
 
 `lazy-tree --help` and `lazy-tree <command> --help` list everything.

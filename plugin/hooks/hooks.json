@@ -1,5 +1,5 @@
 {
-  "description": "Run lazy-tree on a DDEV checkout before any ddev start, restart or config in it.",
+  "description": "Run lazy-tree on a DDEV checkout before any ddev start, restart or config in it, and stop a worktree's containers when its session ends.",
   "hooks": {
     "PreToolUse": [
       {
@@ -10,6 +10,17 @@
             "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/lazy-tree-hook\"",
             "timeout": 3600,
             "statusMessage": "lazy-tree: preparing the DDEV worktree..."
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/lazy-tree-hook\" --session-end",
+            "timeout": 300
           }
         ]
       }

@@ -5,3 +5,4 @@ mod domains;
 mod hosts_clone_magento;
 mod prune;
 mod smoke;
+mod teardown;

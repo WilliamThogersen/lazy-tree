@@ -38,6 +38,7 @@ mod settings;
 mod shellscan;
 mod shopware;
 mod status;
+mod teardown;
 mod tomlmap;
 
 use anyhow::{Context, Result, bail};
@@ -80,11 +81,28 @@ enum Command {
         command: DdevCmd,
     },
     #[command(about = "Claude Code PreToolUse hook: prepares a checkout before ddev start")]
-    Hook,
+    Hook {
+        #[arg(long)]
+        session_end: bool,
+    },
     #[command(about = "Print the agent guide, or write it into AGENTS.md with --write")]
     Agents {
         #[arg(long)]
         write: bool,
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+    },
+    #[command(about = "Stop this checkout's databases, services and DDEV project; data is kept")]
+    Down {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+    },
+    #[command(
+        about = "Remove a linked worktree's containers, volumes and DDEV project; --worktree also removes the checkout"
+    )]
+    Rm {
+        #[arg(long)]
+        worktree: bool,
         #[arg(default_value = ".")]
         dir: PathBuf,
     },
@@ -134,6 +152,8 @@ enum Command {
         apply: bool,
         #[arg(long)]
         watch: bool,
+        #[arg(long)]
+        prune: bool,
     },
     #[command(about = "Disk used by the store, seeds and volumes")]
     Measure {
@@ -248,7 +268,12 @@ fn run(cli: Cli) -> Result<i32> {
                 reclone,
             },
         )?,
-        Command::Hook => return Ok(hook::run()),
+        Command::Hook { session_end: false } => return Ok(hook::run()),
+        Command::Hook { session_end: true } => return Ok(hook::session_end()),
+        Command::Down { dir } => {
+            teardown::down(&absolute(&dir))?;
+        }
+        Command::Rm { worktree, dir } => teardown::rm(&absolute(&dir), worktree)?,
         Command::Agents { write, dir } => agents::run(&absolute(&dir), write)?,
         Command::Status { json, path } => status::run(&absolute(&path), json)?,
         Command::Doctor { json } => {
@@ -277,10 +302,12 @@ fn run(cli: Cli) -> Result<i32> {
             minutes,
             apply,
             watch,
+            prune,
         } => idle::run(&idle::Opts {
             minutes,
             apply,
             watch,
+            prune,
         }),
         Command::Measure { command, path } => measure::run(&command, path.as_deref())?,
     }

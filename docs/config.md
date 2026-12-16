@@ -144,6 +144,18 @@ whose worktree's git index has not changed for that long. Their data stays in th
 minute. `lazy-tree service up`, `lazy-tree ddev apply` and so `ddev start` through the hook start them again in well
 under a second (0.75 s for a shop database, 0.2 s for Postgres), and rewrite `export`, because the host port can change.
 
+`--prune` (with `--watch --apply`) also runs `lazy-tree prune --apply` every hour, so what a deleted worktree left
+behind is removed without anyone asking. `brew services start lazy-tree` runs exactly that in the background.
+
+### Stopping and removing one worktree
+
+- `lazy-tree down [dir]` stops the checkout's lazy-tree containers (label `lazy-tree.worktree`, the image-mode and
+  clone-mode database) and its DDEV project. Data is kept.
+- `lazy-tree rm [dir]` removes them with their volumes and deletes the DDEV project. `--worktree` then runs
+  `git worktree remove`, which refuses uncommitted or untracked changes. The primary checkout is always refused.
+- The Claude Code plugin runs `lazy-tree down` when a session whose working directory is a linked worktree ends,
+  except after `/clear`.
+
 ## `[domains]` (a worktree's own hostnames, anywhere)
 
 Every linked worktree answers on its own hostnames: with DDEV `<project>-<slug>.ddev.site` and one per storefront

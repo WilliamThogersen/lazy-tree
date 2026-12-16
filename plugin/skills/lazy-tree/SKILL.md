@@ -99,8 +99,11 @@ mode other than `off`, DDEV's own commands talk to an idle local container.
   - image-mode databases and replaced seed images
   - store entries, redis pairs, rabbitmq vhosts, search indices and stale theme
     folders
-- An idle worktree database can be paused with `docker pause lt-<project>-db`. It
-  then uses 0 % CPU and keeps its memory.
+- `lazy-tree down` stops the checkout's databases, services and DDEV project and
+  keeps the data. The plugin runs it when a session in a linked worktree ends.
+- `lazy-tree rm --worktree` removes a finished worktree with its containers,
+  volumes and DDEV project. It refuses uncommitted changes and the primary.
+- `brew services start lazy-tree` stops idle worktrees and prunes every hour.
 
 ## Shopware builds
 

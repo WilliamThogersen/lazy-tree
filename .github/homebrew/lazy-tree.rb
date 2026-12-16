@@ -29,6 +29,14 @@ class LazyTree < Formula
     bin.install "lazy-tree"
   end
 
+  service do
+    run [opt_bin/"lazy-tree", "idle", "--watch", "--apply", "--prune"]
+    environment_variables PATH: std_service_path_env
+    keep_alive true
+    log_path var/"log/lazy-tree.log"
+    error_log_path var/"log/lazy-tree.log"
+  end
+
   test do
     assert_match version.to_s, shell_output("#{bin}/lazy-tree --version")
     assert_match "\"os\"", shell_output("#{bin}/lazy-tree doctor --json")

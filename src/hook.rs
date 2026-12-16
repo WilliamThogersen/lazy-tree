@@ -22,6 +22,34 @@ pub fn target(payload: &str) -> Option<PathBuf> {
     })
 }
 
+pub fn session_dir(payload: &str) -> Option<PathBuf> {
+    let json: serde_json::Value = serde_json::from_str(payload).ok()?;
+    if json.get("reason").and_then(|r| r.as_str()) == Some("clear") {
+        return None;
+    }
+    let cwd = PathBuf::from(json.get("cwd")?.as_str()?);
+    let root = crate::git::toplevel(&cwd)?;
+    let managed = root.join(".ddev").is_dir() || crate::settings::config_file(&root).is_some();
+    (managed && crate::git::is_linked_worktree(&root)).then_some(root)
+}
+
+pub fn session_end() -> i32 {
+    let mut payload = String::new();
+    if std::io::stdin()
+        .take(shellscan::INPUT_CAP as u64)
+        .read_to_string(&mut payload)
+        .is_err()
+    {
+        return 0;
+    }
+    if let Some(root) = session_dir(&payload)
+        && let Err(e) = crate::teardown::down(&root)
+    {
+        out::warn(&format!("lazy-tree down {}: {e:#}", root.display()));
+    }
+    0
+}
+
 pub fn run() -> i32 {
     let mut payload = String::new();
     let read = std::io::stdin()
@@ -48,6 +76,16 @@ pub fn run() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_end_ignores_clear_and_unmanaged_dirs() {
+        let tmp = std::env::temp_dir().canonicalize().unwrap();
+        let clear = serde_json::json!({"cwd": tmp, "reason": "clear"}).to_string();
+        assert_eq!(session_dir(&clear), None);
+        let plain = serde_json::json!({"cwd": tmp, "reason": "logout"}).to_string();
+        assert_eq!(session_dir(&plain), None);
+        assert_eq!(session_dir("not json"), None);
+    }
 
     #[test]
     fn resolves_relative_cd_against_payload_cwd() {

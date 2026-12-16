@@ -7,6 +7,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const TICK: Duration = Duration::from_secs(60);
 const MAX_TICKS: u32 = 7 * 24 * 60;
+const PRUNE_EVERY: u32 = 60;
+const PRUNE_MIN_AGE_HOURS: u64 = 24;
 const NET_QUIET_BYTES: u64 = 64 * 1024;
 const DISK_QUIET_BYTES: u64 = 1024 * 1024;
 const MAX_CONTAINERS: usize = 500;
@@ -15,6 +17,7 @@ pub struct Opts {
     pub minutes: u64,
     pub apply: bool,
     pub watch: bool,
+    pub prune: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -200,8 +203,18 @@ pub fn run(o: &Opts) {
         }
         return;
     }
-    for _ in 0..MAX_TICKS {
+    for tick in 0..MAX_TICKS {
         pass(o);
+        if o.prune && o.apply && tick % PRUNE_EVERY == 0 {
+            let done = crate::prune::run(crate::prune::Opts {
+                apply: true,
+                images: false,
+                min_age_hours: PRUNE_MIN_AGE_HOURS,
+            });
+            if let Err(e) = done {
+                out::warn(&format!("idle: prune failed: {e:#}"));
+            }
+        }
         sleep(TICK);
     }
 }

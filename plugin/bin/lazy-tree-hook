@@ -1,7 +1,7 @@
 #!/bin/sh
 for candidate in "${LAZY_TREE_BIN:-}" "$(command -v lazy-tree 2>/dev/null)" "$HOME/.cargo/bin/lazy-tree"; do
   if [ -n "$candidate" ] && [ -x "$candidate" ]; then
-    exec "$candidate" hook
+    exec "$candidate" hook "$@"
   fi
 done
 echo "lazy-tree: binary not found, worktree not prepared. Install it with: brew install WilliamThogersen/tap/lazy-tree" >&2
