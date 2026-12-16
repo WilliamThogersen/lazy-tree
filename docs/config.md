@@ -192,6 +192,13 @@ What lazy-tree guarantees:
 |---|---|---|
 | `root` | `~/.cache/ddev-worktree-deps` | Where shared dependency dirs live. `~` is expanded |
 
+## Agent guide
+
+`lazy-tree init` also writes the section `## Worktrees with lazy-tree` (the text of
+`docs/agents.md`) into `AGENTS.md` and adds `@AGENTS.md` to `CLAUDE.md`, creating either
+file when it is missing. Only that section is replaced on a later run.
+`lazy-tree agents --write` refreshes it; `lazy-tree agents` prints it.
+
 ## Machine-level settings
 
 These are environment variables, not repo settings, because they decide what one

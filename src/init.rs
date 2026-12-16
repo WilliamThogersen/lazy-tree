@@ -57,5 +57,5 @@ pub fn run(root: &Path, force: bool) -> Result<()> {
     std::fs::write(&target, &text)?;
     out::say_raw(&text);
     out::log(&format!("wrote {}", target.display()));
-    Ok(())
+    crate::agents::write(root)
 }

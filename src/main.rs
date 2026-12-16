@@ -1,3 +1,4 @@
+mod agents;
 mod apply;
 mod cleanup;
 mod clonedb;
@@ -57,33 +58,49 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    #[command(about = "Write a starter .lazy-tree.toml and the agent guide in AGENTS.md")]
     Init {
         #[arg(default_value = ".")]
         path: PathBuf,
         #[arg(long)]
         force: bool,
     },
+    #[command(
+        about = "Prepare this checkout: names, hostnames, deps, files, database, services, domains"
+    )]
     Up {
         #[arg(long)]
         reclone: bool,
         #[arg(default_value = ".")]
         dir: PathBuf,
     },
+    #[command(about = "DDEV-specific setup, with a per-checkout database mode")]
     Ddev {
         #[command(subcommand)]
         command: DdevCmd,
     },
+    #[command(about = "Claude Code PreToolUse hook: prepares a checkout before ddev start")]
     Hook,
+    #[command(about = "Print the agent guide, or write it into AGENTS.md with --write")]
+    Agents {
+        #[arg(long)]
+        write: bool,
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+    },
+    #[command(about = "Every checkout with its database container, state and port")]
     Status {
         #[arg(long)]
         json: bool,
         #[arg(default_value = ".")]
         path: PathBuf,
     },
+    #[command(about = "Docker runtime, storage and the best database mode for this machine")]
     Doctor {
         #[arg(long)]
         json: bool,
     },
+    #[command(about = "Remove what removed worktrees left behind (dry run without --apply)")]
     Prune {
         #[arg(long)]
         apply: bool,
@@ -94,12 +111,14 @@ enum Command {
         #[arg(long, default_value_t = 24)]
         min_age_hours: u64,
     },
+    #[command(about = "Database of this checkout: name, port, cli, import, dump, reclone, reseed")]
     Db {
         #[arg(short = 'C', value_name = "DIR")]
         dir: Option<PathBuf>,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    #[command(about = "[[service]] containers of this checkout: list, up, stop, rm, reclone, seed")]
     Service {
         #[arg(short = 'C', value_name = "DIR")]
         dir: Option<PathBuf>,
@@ -107,6 +126,7 @@ enum Command {
         verb: String,
         name: Option<String>,
     },
+    #[command(about = "Stop databases and services of worktrees nobody has used for a while")]
     Idle {
         #[arg(long, default_value_t = 20)]
         minutes: u64,
@@ -115,6 +135,7 @@ enum Command {
         #[arg(long)]
         watch: bool,
     },
+    #[command(about = "Disk used by the store, seeds and volumes")]
     Measure {
         #[arg(default_value = "report")]
         command: String,
@@ -228,6 +249,7 @@ fn run(cli: Cli) -> Result<i32> {
             },
         )?,
         Command::Hook => return Ok(hook::run()),
+        Command::Agents { write, dir } => agents::run(&absolute(&dir), write)?,
         Command::Status { json, path } => status::run(&absolute(&path), json)?,
         Command::Doctor { json } => {
             let report = doctor::run();

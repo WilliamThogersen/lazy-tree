@@ -1,8 +1,8 @@
 ---
 name: lazy-tree
 description: >-
-  Make many git worktrees of one DDEV project cheap to run at once with the
-  lazy-tree CLI: per-worktree DDEV names and hostnames, one vendor/node_modules
+  Make many git worktrees of one project cheap to run at once with the
+  lazy-tree CLI (DDEV or plain Docker services, configured by .lazy-tree.toml): per-worktree DDEV names and hostnames, one vendor/node_modules
   per lockfile shared copy-on-write, and a database per worktree that costs only
   what it changes (image mode) or the primary's own database. Use when opting a
   repo in (.lazy-tree.toml), when a worktree needs its own or a fresh database,
@@ -18,7 +18,9 @@ Bash tool call makes (the plugin's PreToolUse hook). It prepares the checkout th
 command runs in, so there is nothing to call by hand in the normal flow. If it fails,
 the ddev command is blocked with the reason.
 
-By hand: `lazy-tree ddev apply [dir]` does the same.
+By hand: `lazy-tree up` in the checkout does the same, also in repos without DDEV.
+`lazy-tree agents` prints the short guide that `lazy-tree init` writes into the
+repo's `AGENTS.md`.
 
 ## What a linked worktree gets
 

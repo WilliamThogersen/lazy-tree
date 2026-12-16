@@ -168,6 +168,35 @@ brew install WilliamThogersen/tap/lazy-tree
 
 Or from source: `cargo install --git https://github.com/WilliamThogersen/lazy-tree`.
 
+### Let an agent set it up
+
+Paste this into Claude Code, Codex, Cursor or any other coding agent, in the project's repo:
+
+```text
+Set up lazy-tree in this repo so many git worktrees of it can run at once.
+1. Install it: brew install WilliamThogersen/tap/lazy-tree
+   (or: cargo install --git https://github.com/WilliamThogersen/lazy-tree).
+2. Run `lazy-tree init` at the repo root. It writes .lazy-tree.toml and a lazy-tree
+   section in AGENTS.md, which CLAUDE.md imports.
+3. Fit .lazy-tree.toml to this project: dependency dirs and lockfiles, env and media
+   files, database mode and dump image, services, per-worktree domains. Every key is in
+   https://github.com/WilliamThogersen/lazy-tree/blob/main/docs/config.md
+4. Run `lazy-tree doctor`, then make a test worktree, run `lazy-tree up` in it and check
+   `lazy-tree status`. Remove the test worktree and run `lazy-tree prune --apply`.
+5. If you are Claude Code: claude plugin marketplace add WilliamThogersen/lazy-tree
+   and claude plugin install lazy-tree@lazy-tree
+6. Show me the diff of .lazy-tree.toml, AGENTS.md and CLAUDE.md before committing.
+```
+
+### How agents know about it
+
+`lazy-tree init` writes a short guide into the repo's `AGENTS.md` and adds `@AGENTS.md` to
+`CLAUDE.md`. Codex, Cursor, Copilot and others read `AGENTS.md`; Claude Code reads
+`CLAUDE.md`. Every agent that opens the repo then knows to run `lazy-tree up` in a new
+worktree, to use `lazy-tree db` for the database, and to switch to its own database
+before a migration. `lazy-tree agents` prints the guide and `lazy-tree agents --write`
+refreshes it. Every command also explains itself in `lazy-tree --help`.
+
 ## Use
 
 Commit one file at the repo root, `.lazy-tree.toml`:
