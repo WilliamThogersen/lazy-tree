@@ -1,28 +1,45 @@
 Output docs/media/db.gif
 Set Shell bash
-Set FontSize 15
+Set FontSize 18
 Set Width 1240
-Set Height 620
+Set Height 470
 Set Padding 24
+Set WindowBar Colorful
 Set Theme "Catppuccin Mocha"
-Set TypingSpeed 35ms
+Set TypingSpeed 22ms
+Set CursorBlink false
+Set Framerate 20
 Hide
-Type 'cd "$LAZY_TREE_DEMO/shop" && export PS1="\[\e[1;35m\]shop\[\e[0m\] $ " && clear'
+Type `cd "$LAZY_TREE_DEMO/feature-a" && export PS1="\[\e[1;32m\]\W\[\e[0m\] $ " TIMEFORMAT=$'\e[1;32mdone in %Rs\e[0m' && clear`
 Enter
+Sleep 500ms
 Show
-Sleep 600ms
-Type `lazy-tree db -C ../feature-b cli -e "ALTER TABLE product ADD COLUMN badge VARCHAR(20)"`
+Sleep 500ms
+Type `lazy-tree db cli -e "ALTER TABLE product ADD badge VARCHAR(20)"`
+Sleep 250ms
 Enter
-Sleep 2s
-Type `lazy-tree db -C ../feature-b cli -e "SELECT COUNT(*) AS badge_column FROM information_schema.columns WHERE table_name = 'product' AND column_name = 'badge'"`
+Sleep 1500ms
+Type `lazy-tree db cli -e "SHOW COLUMNS FROM product LIKE 'badge'"`
+Sleep 250ms
 Enter
-Sleep 2s
-Type `lazy-tree db -C ../feature-c cli -e "SELECT COUNT(*) AS badge_column FROM information_schema.columns WHERE table_name = 'product' AND column_name = 'badge'"`
+Sleep 2500ms
+Type "cd ../feature-b"
+Sleep 250ms
 Enter
-Sleep 2s
-Type "lazy-tree db -C ../feature-b reclone"
+Sleep 500ms
+Type `lazy-tree db cli -e "SHOW COLUMNS FROM product LIKE 'badge'"`
+Sleep 250ms
+Enter
+Sleep 2500ms
+Type "cd ../feature-a"
+Sleep 250ms
+Enter
+Sleep 500ms
+Type "time lazy-tree db reclone"
+Sleep 250ms
+Enter
+Sleep 2500ms
+Type `lazy-tree db cli -e "SHOW COLUMNS FROM product LIKE 'badge'"`
+Sleep 250ms
 Enter
 Sleep 5s
-Type `lazy-tree db -C ../feature-b cli -e "SELECT COUNT(*) AS badge_column FROM information_schema.columns WHERE table_name = 'product' AND column_name = 'badge'"`
-Enter
-Sleep 3s

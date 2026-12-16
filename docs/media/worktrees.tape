@@ -1,25 +1,29 @@
 Output docs/media/worktrees.gif
 Set Shell bash
-Set FontSize 15
-Set Width 1240
-Set Height 660
+Set FontSize 18
+Set Width 1310
+Set Height 410
 Set Padding 24
+Set WindowBar Colorful
 Set Theme "Catppuccin Mocha"
-Set TypingSpeed 35ms
+Set TypingSpeed 22ms
+Set CursorBlink false
+Set Framerate 20
 Hide
-Type 'cd "$LAZY_TREE_DEMO/shop" && export PS1="\[\e[1;35m\]shop\[\e[0m\] $ " && clear'
+Type `cd "$LAZY_TREE_DEMO/shop" && export PS1="\[\e[1;32m\]\W\[\e[0m\] $ " TIMEFORMAT=$'\e[1;32mdone in %Rs\e[0m' && clear`
 Enter
+Sleep 500ms
 Show
-Sleep 600ms
-Type "git worktree add -q ../feature-b -b feature-b && lazy-tree ddev apply ../feature-b"
+Sleep 500ms
+Type "git worktree add -q ../feature-c -b feature-c && cd ../feature-c"
+Sleep 250ms
 Enter
-Sleep 6s
-Type "git worktree add -q ../feature-c -b feature-c && lazy-tree ddev apply ../feature-c"
+Sleep 900ms
+Type "time lazy-tree up"
+Sleep 250ms
 Enter
-Sleep 6s
-Type "clear && lazy-tree status"
-Enter
-Sleep 3s
-Type "docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' lt-shop-feature-b-db lt-shop-feature-c-db"
+Sleep 2500ms
+Type "lazy-tree status"
+Sleep 250ms
 Enter
 Sleep 6s
