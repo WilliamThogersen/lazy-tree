@@ -1,0 +1,15 @@
+{
+  "name": "lazy-tree",
+  "description": "lazy-tree for Claude Code: cheap git worktrees of one project for many agents.",
+  "owner": {
+    "name": "William Thøgersen",
+    "url": "https://github.com/WilliamThogersen"
+  },
+  "plugins": [
+    {
+      "name": "lazy-tree",
+      "source": "./plugin",
+      "description": "Runs lazy-tree before every ddev start, restart or config, so each worktree gets its own names, hostnames, shared dependencies and a copy-on-write database."
+    }
+  ]
+}

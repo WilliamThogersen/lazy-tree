@@ -329,6 +329,11 @@ The bundled Claude Code plugin (`plugin/`) runs `lazy-tree hook` before every `d
 `ddev config` an agent runs, so a fresh worktree is ready without anyone remembering a setup step. Its skill tells
 agents to move to `image` before a migration, so a schema change never lands in a database other worktrees use.
 
+```sh
+claude plugin marketplace add WilliamThogersen/lazy-tree
+claude plugin install lazy-tree@lazy-tree
+```
+
 ## Built to a standard
 
 - **No surprises.** Every child process has a timeout, and everything read from outside has a size cap.
