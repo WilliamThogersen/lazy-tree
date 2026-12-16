@@ -92,7 +92,7 @@ pool mostly holds a second copy of the same pages.
 ## Not measured yet
 
 - OrbStack and Docker Desktop. The scripts run there unchanged.
-- The production shop with the tuned defaults. The README's shop numbers predate this pass.
+- The production shop with the tuned defaults. The shop numbers below predate this pass.
 
 ## The 100x pass
 
@@ -167,5 +167,50 @@ The release binary is built with LTO, one codegen unit, `panic = "abort"` and st
 | Idle worktrees | keep running | stopped by `lazy-tree idle`, started on demand |
 | Linux | glibc 2.39 and newer | any distribution (static musl binary) |
 
-Measured: Postgres 19 MB and 32 MiB per worktree, ready in 0.3 s; Redis with 100,000 seeded keys, 17 MiB; a DDEV
+Measured: Postgres 19 MB (a full copy is 93 MB) and 32 MiB per worktree, ready in 0.3 s; Redis with 100,000 seeded keys, 17 MiB; a DDEV
 worktree running only `web` against a lazy-tree Postgres.
+
+## Where 199 ms goes
+
+What happens when an agent creates `feature-a` and runs `ddev start` (or `lazy-tree up`). Step times are from a
+traced run:
+
+| Step | What lazy-tree does | Time |
+|---|---|---|
+| 1 | Reads `.lazy-tree.toml`, asks git where the checkout and its primary are (two calls, cached) | 38 ms |
+| 2 | Checks the worktree has no database yet and works out the seed tag from the dump image and the config; builds the seed only if that tag is new | 35 ms |
+| 3 | Renames the waiting spare to `lt-shop-feature-a-db` | 18 ms |
+| 4 | Starts the next spare and checks the database answers, at the same time | 58 ms |
+| 5 | Writes `DATABASE_URL` and DDEV's config for the worktree (own name, own hostnames), and starts and exits the process | the rest |
+| | **Total, p50 over 20 new worktrees** | **199 ms** |
+
+## A production Shopware 6 shop
+
+488 tables.
+
+| Per extra worktree | Without lazy-tree | With lazy-tree | Better by |
+|---|---|---|---|
+| Database on disk | 14.3 GB | 102 MB on a shared 1 GB seed | **140x** |
+| `vendor/`, `node_modules/` | a full copy | one copy per lockfile | |
+| DDEV name and URLs | collide with the primary | `shop-feature-a.ddev.site`, one per storefront | |
+
+Seed built from the shop's mydumper image in 27 s; it is shared by every worktree, so ten worktrees cost about
+2 GB instead of 143 GB.
+
+### Ten agents on the production shop
+
+Ten worktrees of the same Shopware 6 shop, each with its own copy of the real database (488 tables, seed built from
+the shop's mydumper image in 27 s), on a machine already running two full DDEV shops:
+
+| | Measured |
+|---|---|
+| New worktree database | 318 to 394 ms each, all ten from the warm spare |
+| Disk per worktree | 102 MB (134 MB before the seed's undo logs were shrunk) |
+| RAM per worktree database | 100 to 115 MiB, 0.3 to 0.5 % CPU idle |
+| All ten plus the spare | about 1.2 GB of RAM |
+| A migration (`ALTER TABLE product`) in one worktree | 306 ms, invisible to the other nine |
+| `lazy-tree idle --minutes 0 --apply` | stopped all eleven |
+| Waking one | 0.71 to 0.77 s, the migration still there |
+
+Not tested yet: ten full storefronts, with DDEV's web container per worktree. The databases above are what
+lazy-tree runs; the web containers are DDEV's own.
