@@ -44,3 +44,54 @@ fn init_writes_the_agent_guide_once() {
     );
     assert_eq!(read(&repo.join("CLAUDE.md")), claude, "import added once");
 }
+
+#[test]
+fn the_primarys_toml_wins_over_a_branchs_legacy_file() {
+    let fx = Fx::new();
+    let repo = fx.repo("myapp", "name: myapp\ntype: laravel\n");
+    write(
+        &repo.join(".ddev/worktree-optimizer.env"),
+        "WTO_ENABLED=1\nWTO_DB_MODE=primary-ddev\n",
+    );
+    fx.commit_all(&repo, "legacy");
+    let wt = fx.worktree(&repo, "wt/old-branch");
+    write(&repo.join(".lazy-tree.toml"), "[db]\nmode = \"off\"\n");
+    let status = fx.lt(&wt, &["status", "--json"]);
+    assert!(
+        status.ok() && !status.out.contains("primary-ddev"),
+        "an old branch uses the primary's .lazy-tree.toml: {}",
+        status.all()
+    );
+    write(
+        &wt.join(".lazy-tree.toml"),
+        "[db]\nmode = \"primary-ddev\"\n",
+    );
+    let status = fx.lt(&wt, &["status", "--json"]);
+    assert!(
+        status.out.contains("primary-ddev"),
+        "a branch's own .lazy-tree.toml still wins: {}",
+        status.all()
+    );
+}
+
+#[test]
+fn seed_files_missing_in_a_worktree_come_from_the_primary() {
+    let fx = Fx::new();
+    let repo = fx.repo("myapp", "name: myapp\ntype: laravel\n");
+    let wt = fx.worktree(&repo, "wt/old-branch");
+    write(&repo.join("db/skip-data.txt"), "orders\n");
+    write(
+        &repo.join(".lazy-tree.toml"),
+        "[db]\nmode = \"image\"\n\n[image]\nsource = \"x\"\nskip_data_file = \"db/skip-data.txt\"\n",
+    );
+    fx.fake(
+        "docker",
+        "#!/bin/sh\ncase \"$1 $2\" in 'image inspect') echo sha256:1; exit 0 ;; 'network inspect') exit 0 ;; 'run -d') echo \"$*\" >> \"$HOME/runs\"; exit 0 ;; 'exec '*) exit 0 ;; esac\nexit 1\n",
+    );
+    let r = fx.lt(&wt, &["up"]);
+    assert!(r.ok(), "up reads the primary's skip file: {}", r.all());
+    assert!(
+        read(&fx.path("home/runs")).contains("lt-myapp-old-branch-db"),
+        "the worktree's database starts"
+    );
+}

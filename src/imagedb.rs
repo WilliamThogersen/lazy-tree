@@ -1,7 +1,7 @@
 use crate::apply::Ctx;
 use crate::dbstep::DbOutcome;
 use crate::lock;
-use crate::proc::{Cmd, LONG, SHORT};
+use crate::proc::{CONTAINER_START, Cmd, LONG, SHORT};
 use crate::settings::Settings;
 use crate::{docker, fsx, git, glob, hashing, hosts, out};
 use anyhow::{Context, Result, bail};
@@ -149,7 +149,7 @@ pub fn project(root: &Path) -> String {
 }
 
 fn repo_file(root: &Path, rel: &str) -> Result<String> {
-    fsx::read_capped(&root.join(rel))
+    fsx::read_capped(&crate::settings::repo_file(root, rel))
 }
 
 fn local_id(image: &str) -> Option<String> {
@@ -426,7 +426,10 @@ impl Build<'_> {
         ] {
             cmd = cmd.arg("-e").arg(e);
         }
-        cmd.arg(&c.engine).args(seed_flags()).check()?;
+        cmd.arg(&c.engine)
+            .args(seed_flags())
+            .timeout(CONTAINER_START)
+            .check()?;
         wait_ready(&self.server, 180)
     }
 
@@ -653,6 +656,7 @@ fn run_db(name: &str, image: &str, cfg: &ImageCfg, label: &str) -> Result<()> {
         ])
         .args(["--label", label, image, "mysqld"])
         .args(server_flags(&cfg.buffer_pool))
+        .timeout(CONTAINER_START)
         .check()
         .with_context(|| format!("could not start {name}"))
 }

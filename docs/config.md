@@ -21,7 +21,10 @@ Two words used throughout: the *primary* is the checkout you cloned, and a *link
 
 - **Every section is optional.** An empty file is valid and turns lazy-tree on with the defaults below.
 - **A worktree reads its own copy.** When it has none, it reads the primary's. The two are never merged, so a branch
-  with an old `.lazy-tree.toml` runs with the old settings.
+  with an old `.lazy-tree.toml` runs with the old settings. Files the config names, such as `skip_data_file`, also come
+  from the primary when the branch lacks them.
+- **The legacy file comes last.** `.ddev/worktree-optimizer.env` counts only when neither the worktree nor the primary
+  has a `.lazy-tree.toml`.
 - **Unknown keys are an error.** A typo stops the run with the name of the key.
 - **Paths are relative to the repo root**, unless the key says otherwise.
 - **No spaces inside list items** in `[deps]`, `[files]`, `[db]` and `[services]`. `"my dir"` is read as two items.

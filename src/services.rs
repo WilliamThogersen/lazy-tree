@@ -1,6 +1,6 @@
 use crate::imagedb::{self, Cleanup};
-use crate::proc::{Cmd, LONG, SHORT};
-use crate::settings::Settings;
+use crate::proc::{CONTAINER_START, Cmd, LONG, SHORT};
+use crate::settings::{Settings, repo_file};
 use crate::{docker, envfile, fsx, git, hashing, lock, out};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -146,7 +146,7 @@ pub fn seed_tag(root: &Path, svc: &Service) -> Result<String> {
     let files = svc
         .seed_files
         .iter()
-        .map(|f| fsx::read_capped(&root.join(f)).map(|t| hashing::sha256_hex(t.as_bytes())))
+        .map(|f| fsx::read_capped(&repo_file(root, f)).map(|t| hashing::sha256_hex(t.as_bytes())))
         .collect::<Result<Vec<_>>>()?;
     let from = svc
         .seed_from
@@ -262,7 +262,7 @@ fn stage_dir(root: &Path, svc: &Service, cleanup: &mut Cleanup) -> Result<PathBu
     let seed_dir = base.join("lazy-tree").join("seed");
     std::fs::create_dir_all(&seed_dir)?;
     for rel in &svc.seed_files {
-        let src = root.join(rel);
+        let src = repo_file(root, rel);
         std::fs::copy(&src, seed_dir.join(fsx::name_of(&src)))
             .with_context(|| format!("cannot read {}", src.display()))?;
     }
@@ -401,6 +401,7 @@ pub fn up(root: &Path, svc: &Service, fresh: bool) -> Result<String> {
             .args(env_args(svc))
             .arg(&image)
             .args(&svc.command)
+            .timeout(CONTAINER_START)
             .check()
             .with_context(|| format!("could not start {name}"))?;
         out::log(&format!(

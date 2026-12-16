@@ -176,12 +176,22 @@ fn base_vars() -> BTreeMap<String, String> {
 
 pub fn config_file(root: &Path) -> Option<PathBuf> {
     let primary = git::primary_root(root);
-    let mut candidates = vec![root.join(TOML_FILE), root.join(LEGACY_FILE)];
-    if let Some(p) = primary {
-        candidates.push(p.join(TOML_FILE));
-        candidates.push(p.join(LEGACY_FILE));
+    let homes: Vec<&Path> = std::iter::once(root).chain(primary.as_deref()).collect();
+    [TOML_FILE, LEGACY_FILE]
+        .iter()
+        .flat_map(|name| homes.iter().map(move |home| home.join(name)))
+        .find(|c| c.is_file())
+}
+
+pub fn repo_file(root: &Path, rel: &str) -> PathBuf {
+    let own = root.join(rel);
+    if own.is_file() {
+        return own;
     }
-    candidates.into_iter().find(|c| c.is_file())
+    git::primary_root(root)
+        .map(|p| p.join(rel))
+        .filter(|p| p.is_file())
+        .unwrap_or(own)
 }
 
 pub fn load(root: &Path) -> Result<Option<Settings>> {

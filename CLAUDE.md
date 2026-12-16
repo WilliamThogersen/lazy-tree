@@ -47,6 +47,11 @@ tests in the `mod tests` of the module that replaced it.
 - A checkout another worktree tool manages is left alone when it has a
   `.lazy-tree-ignore` file or a file listed in `LAZY_TREE_FOREIGN_MARKERS`. Bash
   hard-coded one company tool's marker file; the repo names no company.
+- A `.lazy-tree.toml`, the worktree's or the primary's, wins over every
+  `.ddev/worktree-optimizer.env`. Otherwise a branch from before the switch would run on
+  the primary's database and write its domains there.
+- The domain prune pass runs in every database mode when the registry has hosts. The
+  bash plugin ran it only in `primary-ddev`, so a repo that changed mode kept them.
 - `.lazy-tree.toml` rejects unknown keys. The prune toggles are environment variables
   only, because they belong to the machine, not the repo.
 - `docker::text` keeps stdout when docker exits non-zero, like `$(docker ...)` in bash.

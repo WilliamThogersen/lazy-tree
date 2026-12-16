@@ -39,6 +39,22 @@ fn list_readable() -> bool {
     fsx::read_opt(&ddev::project_list_path()).is_some()
 }
 
+fn domain_database(root: &Path, s: &settings::Settings) -> Option<(String, String)> {
+    if s.mode == DbMode::PrimaryDdev {
+        return Some((
+            s.text("WTO_SHARED_DB_CONTAINER"),
+            crate::dbstep::db_name(root, s),
+        ));
+    }
+    let registered = crate::registry::path(root, crate::registry::DOMAINS)
+        .is_some_and(|f| !crate::registry::lines(&f).is_empty());
+    let db = s
+        .opt("WTO_DB_NAME")
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "db".into());
+    registered.then(|| (ddev::primary_container(root, "db"), db))
+}
+
 fn domains(o: Opts) {
     if !list_readable() || !docker::available() {
         return;
@@ -50,11 +66,9 @@ fn domains(o: Opts) {
         let Ok(Some(s)) = settings::load(&root) else {
             continue;
         };
-        if s.mode != DbMode::PrimaryDdev {
+        let Some((c, db)) = domain_database(&root, &s) else {
             continue;
-        }
-        let c = s.text("WTO_SHARED_DB_CONTAINER");
-        let db = crate::dbstep::db_name(&root, &s);
+        };
         if !docker::running(&c) {
             row(
                 "keep",

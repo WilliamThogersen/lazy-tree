@@ -1,4 +1,4 @@
-use crate::proc::{Cmd, LONG, Output};
+use crate::proc::{CONTAINER_START, Cmd, LONG, Output};
 use anyhow::Result;
 use std::thread::sleep;
 use std::time::Duration;
@@ -46,7 +46,10 @@ pub fn paused(container: &str) -> bool {
 }
 
 pub fn start(container: &str) -> bool {
-    ok(&["start", container])
+    cmd()
+        .args(["start", container])
+        .timeout(CONTAINER_START)
+        .ok()
 }
 
 pub fn volume_exists(volume: &str) -> bool {

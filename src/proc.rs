@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 pub const STDOUT_CAP: usize = 64 * 1024 * 1024;
 pub const STDERR_TAIL: usize = 8 * 1024;
 pub const SHORT: Duration = Duration::from_secs(60);
+pub const CONTAINER_START: Duration = Duration::from_mins(10);
 pub const LONG: Duration = Duration::from_hours(2);
 pub const INTERACTIVE: Duration = Duration::from_hours(24);
 const POLL: Duration = Duration::from_millis(20);

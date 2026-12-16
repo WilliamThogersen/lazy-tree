@@ -997,6 +997,39 @@ fn worktree_domain_clean_up() {
     );
 }
 
+#[test]
+fn prune_removes_old_domains_when_the_primary_moved_to_image_mode() {
+    let mut fx = docker_fx();
+    let shop = shop(&fx);
+    fx.set_env("FAKE_RUNNING", "ddev-shop-db");
+    let hosts = fx.path("domain-hosts").display().to_string();
+    fx.set_env("FAKE_DOMAIN_HOSTS", &hosts);
+    write(&fx.path("domain-hosts"), "shop-gone.ddev.site\nother.dk\n");
+    write(
+        &fx.path("project_list.yaml"),
+        &format!("shop:\n    approot: {}\n", shop.display()),
+    );
+    write(
+        &shop.join(".lazy-tree.toml"),
+        "[db]\nmode = \"image\"\n\n[image]\nsource = \"x\"\n",
+    );
+    write(
+        &common(&fx, &shop, "wto-worktree-domains"),
+        "shop-gone.ddev.site\n",
+    );
+    let r = fx.lt(&shop, &["prune", "--apply"]);
+    let log = read(&fx.path("docker.log"));
+    assert!(
+        log.contains("DELETE d FROM sales_channel_domain") && log.contains("'shop-gone.ddev.site'"),
+        "the removed worktree's domains leave the primary's database: {} {log}",
+        r.all()
+    );
+    assert!(
+        !log.contains("'other.dk'"),
+        "unregistered domains stay: {log}"
+    );
+}
+
 fn long70() -> String {
     "a".repeat(70)
 }
