@@ -548,7 +548,7 @@ fn clone_with_schema_only_seed() {
     );
     assert!(
         a.contains(&format!(
-            "label com.wexo.wto.db-seed-root={} shop-wto-db-seed",
+            "label dev.lazy-tree.db-seed-root={} shop-wto-db-seed",
             sd.shop.display()
         )),
         "seed: its volume is labelled with the repo: {a}"

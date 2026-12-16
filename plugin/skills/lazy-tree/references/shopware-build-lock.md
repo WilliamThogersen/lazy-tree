@@ -38,17 +38,17 @@ Sharing any of those would make one worktree's build clobber another's.
 
 ## Install
 
-Copy `wexo-build-lock.sh` to the project's `bin/`, then add two lines near the
+Copy `build-lock.sh` to the project's `bin/`, then add two lines near the
 top of each build script, after `PROJECT_ROOT` is set:
 
 ```sh
-# shellcheck source=wexo-build-lock.sh
-source "${PROJECT_ROOT}/bin/wexo-build-lock.sh"
-wexo_build_lock_acquire "$PROJECT_ROOT"
+# shellcheck source=build-lock.sh
+source "${PROJECT_ROOT}/bin/build-lock.sh"
+lazy_tree_build_lock_acquire "$PROJECT_ROOT"
 ```
 
 In `bin/build-js.sh`, which calls the other two, use
-`wexo_build_lock_acquire "$(dirname "${BIN_DIR}")"`.
+`lazy_tree_build_lock_acquire "$(dirname "${BIN_DIR}")"`.
 
 ## Design notes
 
@@ -61,9 +61,9 @@ In `bin/build-js.sh`, which calls the other two, use
   Running either script standalone still locks.
 - **`mkdir`, not `flock`.** File locking is not dependable over the virtiofs
   bind mounts these containers use; `mkdir` atomicity is.
-- **The lock lives inside the shared tree** (`vendor/.wexo-build.lock`). It has
+- **The lock lives inside the shared tree** (`vendor/.lazy-tree-build.lock`). It has
   to: each worktree is a separate container, so `/tmp` is not shared and a lock
   there would be invisible across worktrees. `vendor/` is gitignored, so it
   never reaches a commit.
-- Stale takeover after `WEXO_BUILD_LOCK_STALE` (default 1h), wait cap
-  `WEXO_BUILD_LOCK_WAIT` (default 30 min), `WEXO_BUILD_LOCK=0` disables.
+- Stale takeover after `LAZY_TREE_BUILD_LOCK_STALE` (default 1h), wait cap
+  `LAZY_TREE_BUILD_LOCK_WAIT` (default 30 min), `LAZY_TREE_BUILD_LOCK=0` disables.

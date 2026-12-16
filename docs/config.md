@@ -28,8 +28,8 @@ env_style = "url"
 
 [image]
 source = "registry.example.com/shop:db-mydumper"
-skip_data_file = ".wexo/skip-data.txt"
-post_seed_files = [".wexo/local.sql"]
+skip_data_file = "db/skip-data.txt"
+post_seed_files = ["db/local.sql"]
 schema_only = ["order*", "customer*", "!customer_group*", "cart", "log_entry", "enqueue", "messenger_messages"]
 ```
 

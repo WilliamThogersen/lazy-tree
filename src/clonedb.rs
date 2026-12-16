@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MARKER: &str = "wto-clone-incomplete";
-pub const SEED_LABEL: &str = "com.wexo.wto.db-seed-root";
+pub const SEED_LABEL: &str = "dev.lazy-tree.db-seed-root";
 const SEED_DUMP_SH: &str = r#"d="$(command -v mariadb-dump || command -v mysqldump)" || { echo "no mariadb-dump or mysqldump in this image" >&2; exit 127; }
 g=""; "$d" --help 2>/dev/null | grep -q -- --set-gtid-purged && g="--set-gtid-purged=OFF"
 exec "$d" -uroot -proot --single-transaction --no-tablespaces $g "$@""#;

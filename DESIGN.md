@@ -17,7 +17,7 @@ watchers. Disk runs out first, then RAM, then CPU.
 3. Long-running infrastructure is shared and namespaced, not duplicated: one search engine, one Redis, one broker,
    one mail catcher, with a prefix, database number or vhost per worktree.
 4. Agents never guess. `lazy-tree status --json` tells them what exists, and escalation is automatic.
-5. The tool works on every Docker runtime WEXO uses (Kiri, OrbStack, Docker Desktop, native Linux, WSL2) and picks the
+5. The tool works on every common Docker runtime (Kiri, OrbStack, Docker Desktop, native Linux, WSL2) and picks the
    best storage backend the runtime offers.
 
 ## Storage backends
@@ -58,7 +58,7 @@ A seed is built from a dump, never from a live datadir:
 The full dump is deleted as soon as the seed is built. Kept per project, outside the repo:
 
 ```
-~/.wexo/lazy-tree/<project>/
+~/.cache/ddev-worktree-deps/   (WTO_STORE_ROOT)
   seed.json                 dump identity, migration hash, date, image tag
   dump-trimmed.tar.zst      the trimmed dump, to rebuild the image after a prune or runtime switch
   deps/<dir>-<lockhash>/    dependency seeds
@@ -85,7 +85,7 @@ A migration in one worktree is invisible to the others.
 What it took:
 - The dump is in the old mydumper format; current myloader cannot read its `metadata`. The loader writes an INI
   `metadata` in its place, like `.ddev/commands/host/refresh-db` does, and runs with `--skip-triggers --skip-post`.
-- `.wexo/skip-data.txt` and `.wexo/local.sql`, the existing WEXO convention, plug in as `db.skip_data_file` and
+- A project's existing skip-data list and local SQL file plug in as `db.skip_data_file` and
   `db.post_seed_files`.
 - Kiri fills an image volume only once a container has run, so the source container is run, not created.
 - Bulk loading leaves change-buffer and purge work that InnoDB finishes after restart, writing to some 170 tables in
@@ -166,8 +166,8 @@ env_style = "url"
 
 [image]
 source = "registry.example.com/shop:db-mydumper"
-skip_data_file = ".wexo/skip-data.txt"
-post_seed_files = [".wexo/local.sql"]
+skip_data_file = "db/skip-data.txt"
+post_seed_files = ["db/local.sql"]
 ```
 
 State lives in the git dir (per checkout) and the git common dir (per repo). Shared dependency dirs live in the store
