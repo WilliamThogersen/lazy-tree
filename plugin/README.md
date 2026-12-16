@@ -9,9 +9,12 @@ This plugin is a Claude Code wrapper around the `lazy-tree` binary. It replaces
   2. `lazy-tree` on `PATH`
   3. `~/.cargo/bin/lazy-tree`
 
-  It execs `lazy-tree hook`, which acts only on `ddev start`, `ddev restart` and
+  It execs `lazy-tree hook`, which prepares the checkout on `ddev start`, `ddev restart` and
   `ddev config`. When the binary is missing, the hook warns and lets the command
   through.
+- The same launcher with `--context` runs at `SessionStart` and `SubagentStart`. It tells
+  Claude whether the checkout uses lazy-tree and what to run, so nobody has to ask for
+  it. After `git worktree add` the Bash hook adds a reminder to run `lazy-tree up`.
 - `skills/lazy-tree/SKILL.md` tells agents how to choose a database mode and use the
   `lazy-tree db` commands.
 

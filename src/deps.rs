@@ -1,5 +1,6 @@
 use crate::apply::Ctx;
 use crate::lock::{self, LockError};
+use crate::proc::Cmd;
 use crate::{fsx, git, hashing, mutagen, out};
 use anyhow::{Result, bail};
 use std::fs;
@@ -152,13 +153,32 @@ pub fn unshare_old_links(ctx: &Ctx) {
     }
 }
 
+const NODE_MARKERS: [&str; 4] = [
+    ".package-lock.json",
+    ".modules.yaml",
+    ".yarn-integrity",
+    ".yarn-state.yml",
+];
+
+fn finished(tree: &Path, lock: &str) -> bool {
+    let has = |marker: &&str| tree.join(marker).is_file();
+    match fsx::name_of(Path::new(lock)).as_str() {
+        "composer.lock" => has(&"autoload.php"),
+        "package-lock.json" | "npm-shrinkwrap.json" | "pnpm-lock.yaml" | "yarn.lock" => {
+            NODE_MARKERS.iter().any(has)
+        }
+        _ => fsx::has_entries(tree),
+    }
+}
+
 fn find_source(ctx: &Ctx, dir: &str, lock: &str, hash: &str) -> Option<PathBuf> {
     git::all_checkouts(&ctx.root).into_iter().find_map(|c| {
         let p = c.join(dir);
         let ok = fsx::real_dir(&p)
             && hashing::lock_hash(&c, lock).as_deref() == Some(hash)
             && can_seed(&c, dir, hash)
-            && fsx::entry_count_at_least(&p, 5);
+            && fsx::entry_count_at_least(&p, 5)
+            && finished(&p, lock);
         ok.then_some(p)
     })
 }
@@ -182,11 +202,11 @@ fn migrate_flat(entry: &Path, store: &Path, dir: &str, hash: &str) -> Result<()>
 }
 
 fn seed_entry(ctx: &Ctx, d: &DepSpec, entry: &Path, store: &Path) -> Result<()> {
-    if fsx::has_entries(store) {
+    if finished(store, &d.lock) {
         return Ok(());
     }
     let local = ctx.root.join(&d.dir);
-    let own = local.is_dir() && can_seed(&ctx.root, &d.dir, &d.hash) && fsx::has_entries(&local);
+    let own = local.is_dir() && can_seed(&ctx.root, &d.dir, &d.hash) && finished(&local, &d.lock);
     let src = if own {
         Some(local.clone())
     } else {
@@ -195,6 +215,7 @@ fn seed_entry(ctx: &Ctx, d: &DepSpec, entry: &Path, store: &Path) -> Result<()> 
     let Some(src) = src else { return Ok(()) };
     fs::create_dir_all(entry)?;
     let _ = fs::remove_dir_all(store);
+    let _ = fs::remove_dir_all(spare_path(entry));
     if fsx::clone_tree(&src, store).is_err() {
         bail!("could not seed {} from {}", store.display(), src.display());
     }
@@ -210,13 +231,47 @@ fn seed_entry(ctx: &Ctx, d: &DepSpec, entry: &Path, store: &Path) -> Result<()> 
     Ok(())
 }
 
-fn clone_into_checkout(ctx: &Ctx, d: &DepSpec, store: &Path) -> Result<()> {
+fn spare_path(entry: &Path) -> PathBuf {
+    entry.join(".spare")
+}
+
+pub fn fill_spare(entry: &Path, dir: &str) -> Result<()> {
+    let spare = spare_path(entry);
+    if fsx::exists_or_link(&spare) {
+        return Ok(());
+    }
+    fsx::clone_tree(&entry.join(dir), &spare)
+}
+
+fn keep_spare(ctx: &Ctx, d: &DepSpec, entry: &Path, store: &Path) {
+    let spare = spare_path(entry);
+    if !ctx.settings.flag("WTO_DEPS_SPARE") {
+        if spare.is_dir() {
+            let _ = fs::remove_dir_all(&spare);
+        }
+        return;
+    }
+    if spare.is_dir() || !finished(store, &d.lock) {
+        return;
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = Cmd::new(exe)
+            .arg("fill-spare")
+            .arg(entry)
+            .arg(&d.dir)
+            .detach();
+    }
+}
+
+fn clone_into_checkout(ctx: &Ctx, d: &DepSpec, entry: &Path, store: &Path) -> Result<()> {
     let local = ctx.root.join(&d.dir);
     if fsx::exists_or_link(&local) {
         return Ok(());
     }
     if fsx::has_entries(store) {
-        if fsx::clone_tree(store, &local).is_err() {
+        if fs::rename(spare_path(entry), &local).is_ok() {
+            out::log(&format!("{}: took over the ready copy", d.dir));
+        } else if fsx::clone_tree(store, &local).is_err() {
             bail!("could not clone {} from {}", d.dir, store.display());
         }
         out::log(&format!("cloned {} from store {}-{}", d.dir, d.dir, d.hash));
@@ -286,13 +341,22 @@ fn one_dep(ctx: &Ctx, raw: &str, mounts: &mut Vec<String>) -> Result<()> {
         hash,
     };
     seed_entry(ctx, &spec, &entry, &store)?;
-    clone_into_checkout(ctx, &spec, &store)?;
     if store.is_dir() {
         mark_store_use(&store, &ctx.root);
     }
+    if finished(&store, &spec.lock) {
+        held.release();
+        if clone_into_checkout(ctx, &spec, &entry, &store).is_err() {
+            let _held = take_lock(&entry, &dir, &spec.hash)?;
+            clone_into_checkout(ctx, &spec, &entry, &store)?;
+        }
+    } else {
+        clone_into_checkout(ctx, &spec, &entry, &store)?;
+        held.release();
+    }
+    keep_spare(ctx, &spec, &entry, &store);
     mutagen::ensure_ignore(&ctx.root, &dir);
     mounts.push(mount(&local, &dir));
-    held.release();
     Ok(())
 }
 

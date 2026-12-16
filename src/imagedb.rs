@@ -6,9 +6,9 @@ use crate::settings::Settings;
 use crate::{docker, fsx, git, glob, hashing, hosts, out};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
-use std::collections::BTreeSet;
-use std::path::Path;
-use std::time::Instant;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 const DATADIR: &str = "/lazy-tree/data";
 const SEED_FORMAT: u32 = 7;
@@ -51,7 +51,33 @@ pub struct ImageCfg {
     #[serde(default = "default_load_timeout")]
     pub load_timeout_minutes: u64,
     #[serde(default)]
-    pub spare: bool,
+    pub spare: Spare,
+}
+
+const MAX_SPARES: usize = 10;
+const REFILL_DELAY: Duration = Duration::from_secs(1);
+const CLAIM_WAIT_SECS: u64 = 10;
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(untagged)]
+pub enum Spare {
+    Flag(bool),
+    Count(usize),
+}
+
+impl Default for Spare {
+    fn default() -> Self {
+        Self::Flag(false)
+    }
+}
+
+impl Spare {
+    fn count(self) -> usize {
+        match self {
+            Self::Flag(on) => usize::from(on),
+            Self::Count(n) => n.min(MAX_SPARES),
+        }
+    }
 }
 
 fn default_engine() -> String {
@@ -158,6 +184,23 @@ fn local_id(image: &str) -> Option<String> {
         .text()
         .ok()
         .filter(|id| !id.is_empty())
+}
+
+fn source_ids(root: &Path) -> Option<PathBuf> {
+    crate::registry::path(root, "lazy-tree-image-source")
+}
+
+fn known_source_id(root: &Path, source: &str) -> Option<String> {
+    local_id(source).or_else(|| {
+        let row = crate::registry::first_where(&source_ids(root)?, 0, source)?;
+        row.get(1).cloned().filter(|id| !id.is_empty())
+    })
+}
+
+fn known_seed(root: &Path, cfg: &ImageCfg) -> Option<String> {
+    let id = known_source_id(root, &cfg.source)?;
+    let tag = seed_tag(root, cfg, Some(id)).ok()?;
+    docker::image_exists(&tag).then_some(tag)
 }
 
 pub fn seed_tag(root: &Path, cfg: &ImageCfg, known_id: Option<String>) -> Result<String> {
@@ -405,6 +448,65 @@ fn shrink_undo(server: &str) {
     }
 }
 
+const LISTED_TABLES: usize = 10;
+const WORTH_TRIMMING_MB: u64 = 50;
+
+fn size_script(db: &str) -> String {
+    format!("cd {DATADIR}/{db} && du -k -- *.ibd")
+}
+
+fn parse_sizes(text: &str) -> Vec<(String, u64)> {
+    let mut sizes: BTreeMap<String, u64> = BTreeMap::new();
+    for line in text.lines().take(LISTING_CAP) {
+        let Some((kb, file)) = line.split_once('\t') else {
+            continue;
+        };
+        let stem = file.trim_end_matches(".ibd");
+        let table = stem.split('#').next().unwrap_or(stem);
+        *sizes.entry(table.to_string()).or_default() += kb.trim().parse::<u64>().unwrap_or(0);
+    }
+    let mut list: Vec<(String, u64)> = sizes.into_iter().collect();
+    list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    list
+}
+
+fn log_largest(sizes: &[(String, u64)]) {
+    let big: Vec<String> = sizes
+        .iter()
+        .filter(|(_, kb)| kb / 1024 >= WORTH_TRIMMING_MB)
+        .take(LISTED_TABLES)
+        .map(|(t, kb)| format!("{t} {}", fsx::human_kb(*kb)))
+        .collect();
+    if !big.is_empty() {
+        out::log(&format!(
+            "largest tables in the seed: {}. Add the ones worktrees can start without to image.schema_only",
+            big.join(", ")
+        ));
+    }
+}
+
+pub fn print_sizes(root: &Path, s: &Settings) -> Result<()> {
+    let cfg = config(s)?;
+    let tag = known_seed(root, &cfg)
+        .context("no seed is built for this config yet; run lazy-tree db reseed")?;
+    let files = docker::cmd()
+        .args(["run", "--rm", "--entrypoint", "sh", &tag, "-c"])
+        .arg(size_script(&cfg.name))
+        .timeout(CONTAINER_START)
+        .text()?;
+    let sizes = parse_sizes(&files);
+    let total: u64 = sizes.iter().map(|(_, kb)| kb).sum();
+    for (table, kb) in &sizes {
+        out::row(&[&fsx::human_kb(*kb), table]);
+    }
+    out::log(&format!(
+        "{tag}: {} tables, {}",
+        sizes.len(),
+        fsx::human_kb(total)
+    ));
+    Ok(())
+}
+
 struct Build<'a> {
     cfg: &'a ImageCfg,
     root: &'a Path,
@@ -511,6 +613,8 @@ impl Build<'_> {
         ]);
         let mb = mb.split_whitespace().next().unwrap_or("?");
         let size = format!("{} tables, {mb} MB on disk", tables.trim());
+        let files = docker::text(&["exec", &self.server, "sh", "-c", &size_script(&c.name)]);
+        log_largest(&parse_sizes(&files));
         shrink_undo(&self.server);
         mysql_root(
             &self.server,
@@ -538,6 +642,16 @@ impl Build<'_> {
             .check()?;
         Ok(size)
     }
+}
+
+fn timed<T>(step: &str, work: impl FnOnce() -> Result<T>) -> Result<T> {
+    let started = Instant::now();
+    let done = work()?;
+    out::log(&format!(
+        "db seed: {step} {:.1}s",
+        started.elapsed().as_secs_f64()
+    ));
+    Ok(done)
 }
 
 fn build(root: &Path, cfg: &ImageCfg, tag: &str, pulled: bool) -> Result<()> {
@@ -589,10 +703,10 @@ fn build(root: &Path, cfg: &ImageCfg, tag: &str, pulled: bool) -> Result<()> {
         tables.len(),
         skip.len()
     ));
-    b.start_server()?;
-    b.load(&dump_dir, &src_db, &skip)?;
-    b.post_seed()?;
-    let size = b.commit(tag)?;
+    timed("server start", || b.start_server())?;
+    timed("load", || b.load(&dump_dir, &src_db, &skip))?;
+    timed("post_seed", || b.post_seed())?;
+    let size = timed("freeze", || b.commit(tag))?;
     if pulled {
         cleanup.images.push(cfg.source.clone());
     }
@@ -602,14 +716,24 @@ fn build(root: &Path, cfg: &ImageCfg, tag: &str, pulled: bool) -> Result<()> {
 
 pub fn seed(root: &Path, s: &Settings, rebuild: bool) -> Result<String> {
     let cfg = config(s)?;
+    let ready = || (!rebuild).then(|| known_seed(root, &cfg)).flatten();
+    if let Some(tag) = ready() {
+        return Ok(tag);
+    }
     let lock_path = crate::registry::path(root, "lazy-tree-image-seed").context("no git dir")?;
     let held = lock::lock_entry(&lock_path, 3600)
         .map_err(|_| anyhow::anyhow!("another seed build of this repo is running; retry"))?;
+    if let Some(tag) = ready() {
+        return Ok(tag);
+    }
     let mut source_id = local_id(&cfg.source);
     let pulled = source_id.is_none();
     if pulled {
         pull(&cfg.source)?;
         source_id = local_id(&cfg.source);
+    }
+    if let (Some(file), Some(id)) = (source_ids(root), &source_id) {
+        crate::registry::replace(&file, &cfg.source, id);
     }
     let tag = seed_tag(root, &cfg, source_id)?;
     if docker::image_exists(&tag) && !rebuild {
@@ -621,11 +745,19 @@ pub fn seed(root: &Path, s: &Settings, rebuild: bool) -> Result<String> {
     }
     let started = Instant::now();
     out::log(&format!("db seed: building {tag}"));
+    let replaced = local_id(&tag);
     build(root, &cfg, &tag, pulled)?;
     out::log(&format!(
         "db seed: built in {}s",
         started.elapsed().as_secs()
     ));
+    if let Some(old) = replaced.filter(|id| local_id(&tag).as_ref() != Some(id)) {
+        for name in spare_names(&tag, MAX_SPARES) {
+            let _ = docker::run(&["rm", "-f", "-v", &name]);
+        }
+        let _ = docker::run(&["rmi", &old]);
+        refill_spares(&tag, &cfg);
+    }
     held.release();
     Ok(tag)
 }
@@ -665,33 +797,81 @@ pub fn spare_name(image: &str) -> String {
     format!("lt-spare-{}", image.replace(['/', ':'], "-"))
 }
 
-pub fn claims_file() -> std::path::PathBuf {
+fn spare_names(image: &str, count: usize) -> Vec<String> {
+    let first = spare_name(image);
+    (1..=count)
+        .map(|n| {
+            if n == 1 {
+                first.clone()
+            } else {
+                format!("{first}-{n}")
+            }
+        })
+        .collect()
+}
+
+pub fn claims_file() -> PathBuf {
     std::env::var("WTO_STORE_ROOT")
         .ok()
         .filter(|v| !v.is_empty())
-        .map_or_else(
-            crate::settings::default_store_root,
-            std::path::PathBuf::from,
-        )
+        .map_or_else(crate::settings::default_store_root, PathBuf::from)
         .join("image-claims.tsv")
 }
 
-fn claim_spare(root: &Path, name: &str, image: &str) -> bool {
-    if !docker::ok(&["rename", &spare_name(image), name]) {
-        return false;
-    }
-    let file = claims_file();
-    if let Some(dir) = file.parent() {
+fn claim_spare(root: &Path, cfg: &ImageCfg, name: &str, image: &str) -> bool {
+    let turn = claims_file().with_extension("turn");
+    if let Some(dir) = turn.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    crate::registry::drop_where(&file, 0, name);
-    crate::registry::append(&file, &[name, &root.display().to_string()]);
-    true
+    let Ok(held) = lock::lock_entry(&turn, CLAIM_WAIT_SECS) else {
+        return false;
+    };
+    let claimed = spare_names(image, cfg.spare.count())
+        .iter()
+        .any(|s| docker::ok(&["rename", s, name]));
+    held.release();
+    if claimed {
+        crate::registry::replace(&claims_file(), name, &root.display().to_string());
+    }
+    claimed
 }
 
-fn refill_spare(image: &str, cfg: &ImageCfg) {
+fn refill_spare(spare: &str, image: &str, cfg: &ImageCfg) {
     let label = format!("{SPARE_LABEL}={image}");
-    let _ = run_db(&spare_name(image), image, cfg, &label);
+    let _ = run_db(spare, image, cfg, &label);
+}
+
+fn refill_later(root: &Path) {
+    if let Ok(exe) = std::env::current_exe() {
+        let primary = git::primary_root(root).unwrap_or_else(|| root.to_path_buf());
+        let _ = Cmd::new(exe)
+            .arg("fill-db-spares")
+            .arg(root)
+            .arg(primary)
+            .detach();
+    }
+}
+
+pub fn fill_db_spares(root: &Path, primary: &Path) -> Result<()> {
+    std::thread::sleep(REFILL_DELAY);
+    let root = if root.is_dir() { root } else { primary };
+    let s = crate::settings::load(root)?.context("no config")?;
+    let cfg = config(&s)?;
+    let tag = known_seed(root, &cfg).context("no seed")?;
+    refill_spares(&tag, &cfg);
+    Ok(())
+}
+
+fn refill_spares(image: &str, cfg: &ImageCfg) {
+    std::thread::scope(|scope| {
+        for name in spare_names(image, cfg.spare.count()) {
+            scope.spawn(move || {
+                if !docker::exists(&name) {
+                    refill_spare(&name, image, cfg);
+                }
+            });
+        }
+    });
 }
 
 fn drop_old_spares(root: &Path, keep: &str) {
@@ -700,14 +880,14 @@ fn drop_old_spares(root: &Path, keep: &str) {
     let format = format!("{{{{.Names}}}}\t{{{{.Label \"{SPARE_LABEL}\"}}}}");
     let rows = docker::text(&["ps", "-a", "--filter", &label, "--format", &format]);
     for (name, image) in rows.lines().filter_map(|l| l.split_once('\t')) {
-        if image.starts_with(&prefix) && image != keep && name == spare_name(image) {
+        if image.starts_with(&prefix) && image != keep && name.starts_with(&spare_name(image)) {
             let _ = docker::run(&["rm", "-f", "-v", name]);
         }
     }
 }
 
 fn current_tag(root: &Path, cfg: &ImageCfg) -> Option<String> {
-    let id = local_id(&cfg.source)?;
+    let id = known_source_id(root, &cfg.source)?;
     seed_tag(root, cfg, Some(id)).ok()
 }
 
@@ -719,15 +899,16 @@ fn take_spare(root: &Path, cfg: &ImageCfg, name: &str) -> Result<bool> {
     let Some(tag) = current_tag(root, cfg) else {
         return Ok(false);
     };
-    if !claim_spare(root, name, &tag) {
+    if !claim_spare(root, cfg, name, &tag) {
         return Ok(false);
     }
     out::log(&format!("db: {name} took over the warm spare on {tag}"));
-    let ready = std::thread::scope(|scope| {
-        scope.spawn(|| refill_spare(&tag, cfg));
-        ready_now(name)
-    });
+    refill_later(root);
+    let ready = ready_now(name);
     if !ready {
+        if !docker::exists(name) {
+            return Ok(false);
+        }
         let _ = docker::start(name);
         wait_ready(name, 120)?;
     }
@@ -740,9 +921,9 @@ fn fresh_container(root: &Path, s: &Settings, cfg: &ImageCfg, name: &str) -> Res
     let label = format!("lazy-tree.worktree={}", root.display());
     run_db(name, &image, cfg, &label)?;
     out::log(&format!("db: {name} is a copy-on-write layer on {image}"));
-    if cfg.spare && !docker::exists(&spare_name(&image)) {
+    if cfg.spare.count() > 0 && !docker::exists(&spare_name(&image)) {
         drop_old_spares(root, &image);
-        refill_spare(&image, cfg);
+        refill_spares(&image, cfg);
     }
     wait_ready(name, 120)
 }
@@ -758,7 +939,7 @@ pub fn up(root: &Path, s: &Settings, fresh: bool) -> Result<String> {
             bail!("could not start {name}");
         }
         wait_ready(&name, 120)?;
-    } else if !(cfg.spare && take_spare(root, &cfg, &name)?) {
+    } else if !(cfg.spare.count() > 0 && take_spare(root, &cfg, &name)?) {
         fresh_container(root, s, &cfg, &name)?;
     }
     Ok(name)
@@ -794,6 +975,29 @@ pub fn apply(ctx: &mut Ctx, o: &mut DbOutcome, reclone: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sizes_add_up_partitions_and_sort_largest_first() {
+        let text = "16\tcart.ibd\n100\tlog#p#p0.ibd\n200\tlog#p#p1.ibd\n";
+        assert_eq!(
+            parse_sizes(text),
+            [("log".to_string(), 300), ("cart".to_string(), 16)]
+        );
+    }
+
+    #[test]
+    fn spare_is_a_flag_or_a_count() {
+        let count = |v: &str| {
+            let cfg: ImageCfg = toml::from_str(&format!("source = \"x\"\nspare = {v}")).unwrap();
+            cfg.spare.count()
+        };
+        assert_eq!((count("true"), count("false"), count("3")), (1, 0, 3));
+        assert_eq!(count("500"), MAX_SPARES);
+        assert_eq!(
+            spare_names("a/b:c", 2),
+            ["lt-spare-a-b-c", "lt-spare-a-b-c-2"]
+        );
+    }
 
     #[test]
     fn parses_mydumper_listing() {

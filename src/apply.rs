@@ -286,6 +286,26 @@ fn ddev_services(ctx: &Ctx, o: &mut dbstep::DbOutcome, reclone: bool) -> Result<
     Ok(())
 }
 
+fn drop_foreign_routes(ctx: &Ctx) {
+    if !ctx.is_worktree {
+        return;
+    }
+    for file in ddev::foreign_routes(&ctx.root, &ctx.project_name) {
+        fsx::remove_file(&file);
+        out::log(&format!(
+            "removed {}: another project's routes, which make ddev start wait a minute",
+            file.display()
+        ));
+    }
+}
+
+fn finish_worktree(ctx: &Ctx) -> Result<()> {
+    if ctx.is_worktree {
+        cleanup::register_nested(&ctx.root, &ctx.project_name)?;
+    }
+    Ok(())
+}
+
 pub fn run(target: &Path, opts: &Options) -> Result<()> {
     let Some(root) = resolve_root(target)? else {
         return Ok(());
@@ -303,6 +323,7 @@ pub fn run(target: &Path, opts: &Options) -> Result<()> {
     }
     names_and_hosts(&mut ctx);
     reclaim_name(&ctx)?;
+    drop_foreign_routes(&ctx);
     let mut mounts: Vec<String> = Vec::new();
     deps::unshare_old_links(&ctx);
     deps::shared(&ctx, &mut mounts)?;
@@ -331,9 +352,7 @@ pub fn run(target: &Path, opts: &Options) -> Result<()> {
             "db mode {m} saved for this checkout (lazy-tree ddev apply --db-mode default goes back to the repo's)"
         ));
     }
-    if ctx.is_worktree {
-        cleanup::register_nested(&root, &ctx.project_name)?;
-    }
+    finish_worktree(&ctx)?;
     let db = if o.db_name.is_empty() {
         String::new()
     } else {

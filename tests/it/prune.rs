@@ -157,6 +157,7 @@ fn prune_with(fx: &mut Fx, off: &[&str], args: &[&str]) -> Run {
 
 fn share(fx: &Fx, checkout: &Path, project: &str) -> PathBuf {
     mkdir(&checkout.join("vendor/pkg"));
+    write(&checkout.join("vendor/autoload.php"), "x\n");
     fx.apply(checkout);
     let hash = lock_hash(&checkout.join("composer.lock"));
     fx.path("store").join(format!("{project}/vendor-{hash}"))

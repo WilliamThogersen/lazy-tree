@@ -1,7 +1,66 @@
 # Benchmarks
 
-What a worktree database costs, how close that is to the floor, and where the floor comes from. Every number here
-can be reproduced with the two scripts in `bench/`.
+What a worktree database costs, how close that is to the floor, and where the floor comes from.
+
+## 100x, and where it stops
+
+Measured 2026-12-16 with data and scripts anyone can run. Raw numbers:
+[`bench/results-2026-12-16.json`](../bench/results-2026-12-16.json).
+
+```sh
+bench/fixture.sh /tmp/lt-bench
+bench/compare.py /tmp/lt-bench/ltbench result.json
+```
+
+| A ready database for a new worktree | p50 | p95 | Runs |
+|---|---|---|---|
+| Full import of the dump | 18.0 s | 25.9 s | 10 |
+| File copy of the trimmed seed into a volume | 606 ms | 779 ms | 10 |
+| `docker run` of the seed, no spare | 578 ms | 1160 ms | 10 |
+| **lazy-tree with a warm spare** | **129 ms** | **152 ms** | 20 |
+
+**139x faster than a full import**, 95 % confidence interval 117 to 156x (bootstrap of the medians). What that number
+does not say:
+
+- The import loads all rows. The seed leaves orders, carts and logs empty. Against a copy of the same trimmed data it
+  is 5x.
+- The spare was started beforehand. Without one, a new database costs about what `docker run` does.
+- The seed is built once, here in 10.4 s. With that included, 10 worktrees are 15x faster and 25 worktrees 33x.
+- One worktree at a time is as fast in 0.1.4. What is new is many at once, and the dependency dirs below.
+
+| Ten worktrees at the same moment | All ready | Median |
+|---|---|---|
+| No spare | 2.9 s | 2.7 s |
+| `spare = true` | 3.3 s | 3.1 s |
+| `spare = 5` | 2.6 s | 1.2 s |
+
+Bursts vary a lot between runs. In three more rounds with as many spares as worktrees, 3 were ready in 0.23 to 0.25 s,
+5 in 0.40 s and 10 in 1.2 to 1.3 s, against 0.9 to 1.6, 0.9 to 1.1 and 1.8 to 4.1 s without a spare.
+
+### Dependency dirs
+
+A real Shopware `vendor` with 318,633 files and folders, on APFS:
+
+| | Time |
+|---|---|
+| `cp -Rc`, one clone per file (0.1.4) | 63.7, 63.2 s |
+| One clone per package | 6.5, 3.1, 3.0 s |
+| `[deps] spare = true` | a rename |
+
+About **21x**. The shop is private, so this one cannot be repeated exactly; any large `vendor` shows the same.
+
+### What does not reach 100x
+
+- RAM and CPU of a database in use, and the speed of its queries. It is the same server.
+- Disk once the app has opened its tables, see [Reads and writes](#reads-and-writes).
+- `ddev start`. A [prototype](../prototypes/shared-web/README.md) with one web container for all worktrees takes it
+  from about 21 s to 0.27 s, but is not part of lazy-tree.
+
+## The earlier measurements
+
+The rest of this page is from 2026-12-15. `bench/bench.sh`, `bench/io.sh` and `bench/consistency.sh` made the numbers
+for disk, RAM, reads, writes and reclones. The production shop and its dump are private, so those numbers cannot be
+repeated by others.
 
 - Machine: Apple Silicon Mac, Kiri (Docker in a Linux VM, overlayfs on ext4), MySQL 8.0.46.
 - Data: a synthetic shop dump of 139 MB compressed. 150k products, 300k customers, 1M orders, 3M order lines, 200k
@@ -51,7 +110,7 @@ every start:
 | `ibdata1` | 9 MB | Already shrunk from 72 MB. The seed is built with `innodb_data_file_path=ibdata1:5M:autoextend` and a 1 MB growth step. 5 MB is the minimum. |
 | Redo log | 8 MB | Already shrunk from 16 MB. The seed is frozen with an 8 MB redo log, so a worktree does not resize it. |
 
-Everything else a worktree writes is its own data: the tables it changes.
+Everything else in the layer is the tables the worktree has opened.
 
 ## Reads and writes
 
@@ -65,14 +124,20 @@ directory on the same disk as a volume.
 | 9000 statements, first writes | 1750, 1116, 1078 | 1038, 1023, 1017 |
 | 9000 statements, next writes | 1056, 1002, 988 | 1049, 937, 987 |
 
-The one cost is the first write to a table. overlayfs copies a file into the container's layer the first time it is
-written, the whole `.ibd` file at once. On ext4 that runs at about 3.5 to 6 s per GB, once per table per worktree.
+The one cost is the first use of a table. overlayfs copies a file into the container's layer the first time it is
+opened for writing, the whole `.ibd` file at once, and MySQL opens every table that way, also for a `SELECT`. On ext4
+that runs at about 3.5 to 6 s per GB, once per table per worktree.
+
+Measured: a one-row `SELECT` on a 304 MB table grew the disk by 304 MB, and the next one by nothing. In the test shop a
+worktree's layer went from 93 MB to 221 MB after every table was read, which is the size of the whole trimmed seed. So
+the seed's size is the upper limit for what a worktree costs before it writes, and `lazy-tree db sizes` shows what to
+trim.
 
 - Tables that take the most writes (orders, carts, logs, queues) are `schema_only`, so they are nearly empty in the
   seed and copy in milliseconds.
 - A migration that rewrites a large table pays the copy once, and then rewrites the table anyway.
-- On btrfs (OrbStack) and XFS with reflink, overlayfs clones the file instead of copying it, so the first write is as
-  fast as the next.
+- On btrfs (OrbStack) and XFS with reflink, overlayfs clones the file instead of copying it, so the first use should be
+  as fast as the next. Not measured.
 
 ## Buffer pool
 
@@ -96,8 +161,7 @@ pool mostly holds a second copy of the same pages.
 
 ## The 100x pass
 
-The goal was 100x faster, leaner, more consistent and more versatile, with the tests untouched and every number timed
-before and after. Where 100x is impossible, the floor is shown instead. Same machine and data as above;
+The goal was 100x faster, leaner, more consistent and more versatile, with the tests untouched. Where 100x is impossible, the floor is shown instead. Same machine and data as above;
 `bench/consistency.sh` measures the spread.
 
 ### New worktree database
@@ -131,7 +195,7 @@ checks are skipped, because the spare proves all three.
 | | Per worktree |
 |---|---|
 | Full copy, production Shopware shop | 14.3 GB |
-| lazy-tree | 93 MB, **154x less** |
+| lazy-tree, before the shop opens its large tables | 102 MB, **140x less** |
 | Full copy, the synthetic shop | 1417 MB |
 | lazy-tree | 93 MB, 15x less |
 
@@ -190,12 +254,12 @@ traced run:
 
 | Per extra worktree | Without lazy-tree | With lazy-tree | Better by |
 |---|---|---|---|
-| Database on disk | 14.3 GB | 102 MB on a shared 1 GB seed | **140x** |
+| Database on disk, before the shop opens its large tables | 14.3 GB | 102 MB on a shared 1 GB seed | **140x** |
 | `vendor/`, `node_modules/` | a full copy | one copy per lockfile | |
 | DDEV name and URLs | collide with the primary | `shop-feature-a.ddev.site`, one per storefront | |
 
-Seed built from the shop's mydumper image in 27 s; it is shared by every worktree, so ten worktrees cost about
-2 GB instead of 143 GB.
+Seed built from the shop's mydumper image in 27 s; it is shared by every worktree, so ten new worktrees cost about
+2 GB instead of 143 GB, and at most 11 GB once each has opened every table.
 
 ### Ten agents on the production shop
 

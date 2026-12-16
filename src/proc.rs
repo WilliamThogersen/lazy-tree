@@ -134,6 +134,18 @@ impl Cmd {
         })
     }
 
+    pub fn detach(&self) -> Result<()> {
+        let mut c = self.command();
+        c.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut c, 0);
+        c.spawn()
+            .map(|_| ())
+            .with_context(|| format!("cannot run {}", self.name()))
+    }
+
     pub fn ok(&self) -> bool {
         self.run().is_ok_and(|o| o.ok())
     }

@@ -4,11 +4,14 @@ description: >-
   Make many git worktrees of one project cheap to run at once with the
   lazy-tree CLI (DDEV or plain Docker services, configured by .lazy-tree.toml): per-worktree DDEV names and hostnames, one vendor/node_modules
   per lockfile shared copy-on-write, and a database per worktree that costs only
-  what it changes (image mode) or the primary's own database. Use when opting a
-  repo in (.lazy-tree.toml), when a worktree needs its own or a fresh database,
-  when worktrees eat disk, RAM or CPU, when `ddev start` in a worktree collides
-  with the primary, or to clean up after removed worktrees. NOT for creating
-  worktrees themselves.
+  what it changes (image mode) or the primary's own database. Use on your own
+  initiative, before anyone names lazy-tree, whenever a repo with a
+  .lazy-tree.toml is about to get a new git worktree, parallel agents, a risky
+  migration or a throwaway database, and before the first build, test or database
+  use in a linked worktree. Also use when opting a repo in, when a worktree needs
+  its own or a fresh database, when worktrees eat disk, RAM or CPU, when `ddev
+  start` in a worktree collides with the primary, or to clean up after removed
+  worktrees.
 ---
 
 # lazy-tree
@@ -65,6 +68,7 @@ Run in the checkout, or pass `-C <dir>`:
 | `lazy-tree db import <file[.gz]>`, `db dump [file]` | Replace or save the database |
 | `lazy-tree db reclone` | Throw the worktree's database away and start again from the seed, in seconds |
 | `lazy-tree db reseed` | Rebuild the seed (image: from the dump image; clone: from the primary) |
+| `lazy-tree db sizes` | The seed's tables, largest first: candidates for `image.schema_only` |
 | `lazy-tree db domains [list\|prune]` | Shopware sales channel domains of worktrees in a shared database |
 | `lazy-tree db search [list\|drop]` | A Magento worktree's index prefix on the primary's search |
 

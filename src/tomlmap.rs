@@ -15,6 +15,7 @@ const MAP: &[(&str, &str, Kind)] = &[
     ("store.root", "WTO_STORE_ROOT", Kind::Text),
     ("deps.share", "WTO_SHARE_DEPS", Kind::Flag),
     ("deps.dirs", "WTO_DEPS", Kind::List),
+    ("deps.spare", "WTO_DEPS_SPARE", Kind::Flag),
     ("deps.mount", "WTO_MOUNT_DEPS", Kind::Flag),
     ("deps.mount_dirs", "WTO_MOUNT_DEPS_DIRS", Kind::List),
     ("deps.upload_dirs", "WTO_UPLOAD_DIRS", Kind::List),

@@ -1,7 +1,8 @@
 use crate::apply::{self, Options};
+use crate::settings::DbMode;
 use crate::{fsx, out, shellscan};
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const BLOCK: i32 = 2;
 
@@ -50,17 +51,118 @@ pub fn session_end() -> i32 {
     0
 }
 
+const IN_WORKTREE: &str = "This repo uses lazy-tree and this checkout is a linked worktree. Use lazy-tree on your own initiative, without waiting to be asked:
+- Run `lazy-tree up` here before the first build, test or database use, and again after a lockfile or .lazy-tree.toml changes. It is quick and safe to repeat. With DDEV, run `ddev start` after it.
+- Reach the database with `lazy-tree db cli`, `db import`, `db dump` and `db port`, not with `ddev mysql`, `ddev import-db` or a fixed port.
+- `lazy-tree db reclone` gives this worktree a fresh database in seconds.
+- Do not install dependencies or copy a database by hand before `lazy-tree up` has run.";
+
+const IN_PRIMARY: &str = "This repo uses lazy-tree, and this is the primary checkout. When work calls for a separate branch, parallel agents, a risky migration or a throwaway database, use a worktree with lazy-tree on your own initiative, without waiting to be asked:
+1. `git worktree add ../<repo>-<task> -b <branch>`
+2. In the new worktree: `lazy-tree up`, and with DDEV then `ddev start`.
+3. When the work is merged or dropped: `lazy-tree rm --worktree` in that worktree.
+Each worktree gets its own hostnames, dependencies and database without a full copy. `lazy-tree status` lists them. Small edits in this checkout need no worktree.";
+
+const NOT_SET_UP: &str = "This DDEV project is not set up for lazy-tree, which is installed here. If the work calls for several git worktrees or parallel agents, suggest `lazy-tree init` to the user first: it lets worktrees share dependencies and gives each its own cheap database.";
+
+const ADDED_WORKTREE: &str = "This repo uses lazy-tree. After the worktree exists, run `lazy-tree up` inside it before building, testing or using its database; with DDEV, then `ddev start`. Do not install dependencies or import a database by hand first.";
+
+fn opted_in(root: &Path) -> bool {
+    crate::settings::load(root)
+        .ok()
+        .flatten()
+        .is_some_and(|s| s.flag("WTO_ENABLED"))
+}
+
+pub fn advice(cwd: &Path) -> Option<String> {
+    let root = crate::git::toplevel(cwd)?;
+    if apply::foreign_marker(&root).is_some() {
+        return None;
+    }
+    if !opted_in(&root) {
+        let ddev = root.join(".ddev").join("config.yaml").is_file();
+        return ddev.then(|| NOT_SET_UP.to_string());
+    }
+    if !crate::git::is_linked_worktree(&root) {
+        return Some(IN_PRIMARY.to_string());
+    }
+    let mode = crate::settings::load(&root).ok().flatten().map(|s| s.mode);
+    let shared = matches!(mode, Some(DbMode::Primary | DbMode::PrimaryDdev));
+    let migrations = if shared {
+        "\n- Every worktree shares one database here. Before a migration or any change to data, run `lazy-tree ddev apply --db-mode image .` if .lazy-tree.toml has an [image] section; otherwise ask the user."
+    } else {
+        ""
+    };
+    Some(format!("{IN_WORKTREE}{migrations}"))
+}
+
+fn say_context(event: &str, text: &str) {
+    let json = serde_json::json!({
+        "hookSpecificOutput": {"hookEventName": event, "additionalContext": text}
+    });
+    out::say(&json.to_string());
+}
+
+fn read_payload() -> Option<serde_json::Value> {
+    let mut payload = String::new();
+    std::io::stdin()
+        .take(shellscan::INPUT_CAP as u64)
+        .read_to_string(&mut payload)
+        .ok()?;
+    serde_json::from_str(&payload).ok()
+}
+
+pub fn context() -> i32 {
+    let Some(json) = read_payload() else {
+        return 0;
+    };
+    let field = |k: &str| json.get(k).and_then(|v| v.as_str());
+    let (Some(event), Some(cwd)) = (field("hook_event_name"), field("cwd")) else {
+        return 0;
+    };
+    if let Some(text) = advice(Path::new(cwd)) {
+        say_context(event, &text);
+    }
+    0
+}
+
+fn adds_worktree(payload: &str) -> Option<PathBuf> {
+    let json: serde_json::Value = serde_json::from_str(payload).ok()?;
+    let cmd = json.get("tool_input")?.get("command")?.as_str()?;
+    let words: Vec<&str> = cmd.split_whitespace().collect();
+    let adds = words.windows(2).any(|w| w == ["worktree", "add"]);
+    let cwd = PathBuf::from(json.get("cwd")?.as_str()?);
+    (adds && opted_in(&crate::git::toplevel(&cwd)?)).then_some(cwd)
+}
+
 pub fn run() -> i32 {
     let mut payload = String::new();
     let read = std::io::stdin()
         .take(shellscan::INPUT_CAP as u64)
         .read_to_string(&mut payload);
-    if read.is_err() || !payload.contains("ddev") {
+    if read.is_err() {
         return 0;
     }
-    let Some(dir) = target(&payload) else {
+    let adds = payload.contains("worktree") && adds_worktree(&payload).is_some();
+    let ddev = payload.contains("ddev").then(|| target(&payload)).flatten();
+    let Some(dir) = ddev else {
+        if adds {
+            say_context("PreToolUse", ADDED_WORKTREE);
+        }
         return 0;
     };
+    if !dir.is_dir() {
+        let advice = if adds {
+            "Run `git worktree add` as its own command first, then `lazy-tree up` and `ddev start` in the new worktree."
+        } else {
+            "Run ddev again as its own command with the folder written out: `cd /full/path && ddev start`."
+        };
+        out::warn(&format!(
+            "cannot find {}, so ddev was not started. {advice}",
+            dir.display()
+        ));
+        return BLOCK;
+    }
     match apply::run(&dir, &Options::default()) {
         Ok(()) => 0,
         Err(e) => {

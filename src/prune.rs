@@ -401,6 +401,13 @@ fn seeds(o: Opts) {
     }
 }
 
+fn sizes_for<T>(orphans: &[T]) -> Vec<(String, String)> {
+    if orphans.is_empty() {
+        return Vec::new();
+    }
+    cleanup::volume_sizes()
+}
+
 fn volumes(o: Opts) {
     if !docker::available() {
         return;
@@ -413,9 +420,9 @@ fn volumes(o: Opts) {
         );
         return;
     };
-    let sizes = cleanup::volume_sizes();
-    let (mut total, mut count) = (0u64, 0u64);
-    for (v, _, why) in cleanup::orphan_volumes(&live) {
+    let orphans = cleanup::orphan_volumes(&live);
+    let (sizes, mut total, mut count) = (sizes_for(&orphans), 0u64, 0u64);
+    for (v, _, why) in orphans {
         let kb = sizes
             .iter()
             .find(|(n, _)| *n == v)
@@ -515,6 +522,7 @@ fn image_dbs(o: Opts) {
     }
     claimed_spares(o);
     seed_images(o);
+    untagged_seeds(o);
 }
 
 fn claimed_spares(o: Opts) {
@@ -534,13 +542,43 @@ fn claimed_spares(o: Opts) {
                 row("keep", name, "could not remove");
                 continue;
             }
-            crate::registry::drop_where(&file, 0, name);
+            crate::registry::forget(&file, name);
         }
         let done = if o.apply { "removed, " } else { "" };
         row(
             "image-db",
             name,
             &format!("{done}its worktree {path} is gone"),
+        );
+    }
+}
+
+fn untagged_seeds(o: Opts) {
+    let listed = docker::text(&[
+        "images",
+        "--no-trunc",
+        "--filter",
+        "dangling=true",
+        "--filter",
+        "label=lazy-tree.project",
+        "--format",
+        "{{.ID}}\t{{.Size}}",
+    ]);
+    for line in listed.lines().filter(|l| l.starts_with("sha256:")) {
+        let (id, size) = line.split_once('\t').unwrap_or((line, ""));
+        let filter = format!("ancestor={id}");
+        if !docker::text(&["ps", "-aq", "--filter", &filter]).is_empty() {
+            continue;
+        }
+        if o.apply && !docker::ok(&["rmi", id]) {
+            row("keep", id, "could not remove, still in use");
+            continue;
+        }
+        let done = if o.apply { "removed, " } else { "" };
+        row(
+            "seed-image",
+            id,
+            &format!("{done}{size}, replaced by a reseed and no worktree runs on it"),
         );
     }
 }

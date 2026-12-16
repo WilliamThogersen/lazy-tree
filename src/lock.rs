@@ -1,10 +1,14 @@
+use crate::fsx;
 use crate::proc::Cmd;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const STALE_WITHOUT_PID_SECS: u64 = 60;
+const RETRY: Duration = Duration::from_millis(10);
+const HOLDER_CHECK: Duration = Duration::from_secs(1);
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum LockError {
@@ -56,34 +60,42 @@ fn holder_dead(dir: &Path) -> bool {
         .and_then(|t| t.trim().parse::<u32>().ok());
     match pid {
         Some(p) => !pid_alive(p),
-        None => crate::fsx::age_secs(dir) > STALE_WITHOUT_PID_SECS,
+        None => fsx::age_secs(dir) > STALE_WITHOUT_PID_SECS,
     }
 }
 
 pub fn lock_entry(entry: &Path, wait_secs: u64) -> Result<EntryLock, LockError> {
     let dir = lock_path(entry);
-    let tries = wait_secs.saturating_add(1).saturating_mul(2);
-    for attempt in 0..=tries {
-        if fs::create_dir(&dir).is_ok() {
-            let _ = fs::write(dir.join("pid"), format!("{}\n", std::process::id()));
-            return Ok(EntryLock {
-                dir,
-                released: false,
-            });
+    let deadline = Instant::now() + Duration::from_secs(wait_secs);
+    let mut check_holder = Instant::now();
+    loop {
+        match fs::create_dir(&dir) {
+            Ok(()) => {
+                let _ = fs::write(dir.join("pid"), format!("{}\n", std::process::id()));
+                return Ok(EntryLock {
+                    dir,
+                    released: false,
+                });
+            }
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            Err(_) => return Err(LockError::Unavailable),
         }
-        if !dir.is_dir() {
+        if fsx::exists_or_link(&dir) && !dir.is_dir() {
             return Err(LockError::Unavailable);
         }
-        if holder_dead(&dir) {
-            let _ = fs::remove_dir_all(&dir);
-            continue;
+        let now = Instant::now();
+        if now >= check_holder {
+            check_holder = now + HOLDER_CHECK;
+            if dir.is_dir() && holder_dead(&dir) {
+                let _ = fs::remove_dir_all(&dir);
+                continue;
+            }
         }
-        if attempt >= wait_secs {
+        if now >= deadline {
             return Err(LockError::Held);
         }
-        sleep(Duration::from_secs(1));
+        sleep(RETRY);
     }
-    Err(LockError::Held)
 }
 
 pub fn wait_from_env(key: &str, default: u64) -> u64 {
@@ -107,6 +119,27 @@ mod tests {
         assert_eq!(lock_entry(&entry, 0).unwrap_err(), LockError::Held);
         drop(first);
         assert!(lock_entry(&entry, 0).is_ok());
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_waiter_gets_the_lock_soon_after_it_is_released() {
+        let base = std::env::temp_dir().join(format!("lt-lock-wait-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let entry = base.join("e");
+        let first = lock_entry(&entry, 0).unwrap();
+        let waited = std::thread::scope(|scope| {
+            let waiter = scope.spawn(|| {
+                let start = Instant::now();
+                lock_entry(&entry, 10).unwrap().release();
+                start.elapsed()
+            });
+            sleep(Duration::from_millis(200));
+            first.release();
+            waiter.join().unwrap()
+        });
+        assert!(waited < Duration::from_millis(900), "waited {waited:?}");
         fs::remove_dir_all(&base).unwrap();
     }
 

@@ -210,6 +210,8 @@ fn real_deps(dir: &Path) {
     let _ = fs::remove_dir_all(dir.join("node_modules"));
     fs::create_dir_all(dir.join("vendor/pkg1")).unwrap();
     fs::create_dir_all(dir.join("node_modules/m1")).unwrap();
+    write(&dir.join("vendor/autoload.php"), "x\n");
+    write(&dir.join("node_modules/.package-lock.json"), "{}\n");
 }
 
 fn seeded_myapp() -> App {

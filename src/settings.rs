@@ -18,6 +18,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("WTO_ENABLED", "0"),
     ("WTO_SHARE_DEPS", "0"),
     ("WTO_DEPS", ""),
+    ("WTO_DEPS_SPARE", "0"),
     ("WTO_MOUNT_DEPS", "0"),
     ("WTO_MOUNT_DEPS_DIRS", "vendor node_modules"),
     ("WTO_UPLOAD_DIRS", ""),

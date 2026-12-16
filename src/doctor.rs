@@ -9,6 +9,7 @@ pub struct Report {
     pub host_clone: bool,
     pub docker: Option<Docker>,
     pub db_backend: &'static str,
+    pub problems: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -36,7 +37,21 @@ pub fn run() -> Report {
         host_clone: fsx::probe_clone(&std::env::temp_dir()).unwrap_or(false),
         docker,
         db_backend,
+        problems: duplicate_routes(),
     }
+}
+
+fn duplicate_routes() -> Vec<String> {
+    crate::ddev::projects()
+        .into_iter()
+        .flat_map(|(name, root)| crate::ddev::foreign_routes(std::path::Path::new(&root), &name))
+        .map(|f| {
+            format!(
+                "{} holds another project's routes, so every ddev start waits about a minute for the router; delete it",
+                f.display()
+            )
+        })
+        .collect()
 }
 
 fn info() -> Option<Docker> {
@@ -92,4 +107,7 @@ pub fn print(report: &Report) {
         "db mode       {} (best per-worktree database on this machine)",
         report.db_backend
     ));
+    for p in &report.problems {
+        out::say(&format!("problem       {p}"));
+    }
 }

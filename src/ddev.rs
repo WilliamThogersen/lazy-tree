@@ -232,6 +232,21 @@ fn scan_dependents(text: &str, out: &mut Vec<String>) {
     }
 }
 
+pub fn foreign_routes(root: &Path, project: &str) -> Vec<PathBuf> {
+    fsx::entries(&root.join(".ddev").join("traefik").join("config"))
+        .into_iter()
+        .filter(|f| {
+            fsx::has_ext(&fsx::name_of(f), &["yaml"])
+                && f.file_stem().is_some_and(|stem| stem != project)
+                && fsx::read_opt(f).is_some_and(|t| {
+                    t.lines()
+                        .next()
+                        .is_some_and(|l| l.starts_with("#ddev-generated"))
+                })
+        })
+        .collect()
+}
+
 pub fn project_list_path() -> PathBuf {
     std::env::var_os("WTO_DDEV_PROJECT_LIST").map_or_else(
         || fsx::home().join(".ddev").join("project_list.yaml"),

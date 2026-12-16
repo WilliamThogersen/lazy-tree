@@ -11,6 +11,8 @@ Start work in a new worktree:
 2. In the new worktree: `lazy-tree up`. In a DDEV project, then `ddev start`.
 3. `lazy-tree status` shows the worktree's database, port and state.
 
+Use it without being asked: for separate branches, parallel agents, risky migrations and throwaway databases.
+
 Rules:
 
 - Run `lazy-tree up` again after changing `.lazy-tree.toml` or a lockfile.

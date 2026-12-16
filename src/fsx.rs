@@ -170,6 +170,32 @@ fn clone_attempts() -> [&'static [&'static str]; 3] {
     [&["-Rc"], &["-R", "--reflink=auto"], &["-R"]]
 }
 
+#[cfg(target_os = "macos")]
+fn clone_whole(src: &Path, dst: &Path) -> Result<()> {
+    use rustix::fs::{CloneFlags, fclonefileat};
+    fs::create_dir(dst)?;
+    let into = fs::File::open(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let (kind, name) = (entry.file_type()?, entry.file_name());
+        if kind.is_symlink() {
+            symlink(&fs::read_link(entry.path())?, &dst.join(&name))?;
+        } else if kind.is_dir() || kind.is_file() {
+            let from = fs::File::open(entry.path())?;
+            fclonefileat(&from, &into, &name, CloneFlags::empty())?;
+        } else {
+            bail!("{} is not a file or directory", entry.path().display());
+        }
+    }
+    fs::set_permissions(dst, fs::metadata(src)?.permissions())?;
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn clone_whole(_src: &Path, _dst: &Path) -> Result<()> {
+    bail!("whole directories are only cloned on macOS")
+}
+
 pub fn clone_tree(src: &Path, dst: &Path) -> Result<()> {
     if !src.is_dir() {
         bail!("{} is not a directory", src.display());
@@ -178,6 +204,10 @@ pub fn clone_tree(src: &Path, dst: &Path) -> Result<()> {
         bail!("{} already exists", dst.display());
     }
     let tmp = PathBuf::from(format!("{}.tmp.{}", dst.display(), std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    if clone_whole(src, &tmp).is_ok() {
+        return fs::rename(&tmp, dst).with_context(|| format!("cannot move {}", tmp.display()));
+    }
     let _ = fs::remove_dir_all(&tmp);
     for flags in clone_attempts() {
         let ok = Cmd::new("cp")
@@ -267,6 +297,28 @@ pub fn lines(text: &str) -> impl Iterator<Item = &str> {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn whole_directories_clone_without_cp() {
+        let ct = clone_tree_fixture("whole");
+        let (src, dst) = (ct.join("src"), ct.join("dst"));
+        fs::write(src.join("top.txt"), "top\n").unwrap();
+        clone_whole(&src, &dst).unwrap();
+        assert_eq!(fs::read_to_string(dst.join("top.txt")).unwrap(), "top\n");
+        assert_eq!(
+            fs::read_to_string(dst.join(".bin/cli")).unwrap(),
+            "cli\n",
+            "nested files and relative links come along"
+        );
+        fs::write(dst.join("pkg/bin/cli.js"), "mine\n").unwrap();
+        assert_eq!(
+            fs::read_to_string(src.join("pkg/bin/cli.js")).unwrap(),
+            "cli\n",
+            "writing the clone leaves the source alone"
+        );
+        fs::remove_dir_all(&ct).unwrap();
+    }
+
     #[test]
     fn human_sizes() {
         assert_eq!(human_kb(512), "512K");
@@ -294,8 +346,8 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    fn clone_tree_fixture() -> PathBuf {
-        let ct = std::env::temp_dir().join(format!("lt-fsx-clone-tree-{}", std::process::id()));
+    fn clone_tree_fixture(name: &str) -> PathBuf {
+        let ct = std::env::temp_dir().join(format!("lt-fsx-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&ct);
         fs::create_dir_all(ct.join("src/pkg/bin")).unwrap();
         fs::create_dir_all(ct.join("src/.bin")).unwrap();
@@ -306,7 +358,7 @@ mod tests {
 
     #[test]
     fn wto_clone_tree() {
-        let ct = clone_tree_fixture();
+        let ct = clone_tree_fixture("clone-tree");
         let (src, dst) = (ct.join("src"), ct.join("dst"));
         let text = |p: &Path| fs::read_to_string(p).unwrap_or_default();
         assert!(clone_tree(&src, &dst).is_ok(), "clone succeeds");

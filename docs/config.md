@@ -145,13 +145,19 @@ dirs = ["vendor:composer.lock", "app/node_modules:app/package-lock.json"]
 |---|---|---|
 | `share` | `false` | Turn the shared store on |
 | `dirs` | `[]` | `"<dir>:<lockfile>"` pairs |
+| `spare` | `false` | Keep one ready copy per lockfile. A new worktree gets it by rename, and the next copy is made in the background. Costs one extra set of file entries per lockfile, not the file contents |
 | `upload_dirs` | `[]` | With `share`: replaces DDEV's `upload_dirs` in the generated config. Empty writes an empty list |
 | `mount` | `false` | Without `share`: bind-mount the checkout's own dirs and keep Mutagen off them. DDEV only |
 | `mount_dirs` | `["vendor", "node_modules"]` | Dirs for `mount` |
 
 - A dir that already exists in the checkout is never overwritten. A missing one is cloned from the store.
-- The store is filled from a checkout that has the dir installed for that exact lockfile. If none has, the worktree
-  gets an empty dir and the package manager fills it.
+- The store is filled from a checkout that has finished installing the dir for that exact lockfile. If none has, the
+  worktree gets an empty dir and the package manager fills it.
+- Finished means the file the package manager writes last is there: `autoload.php` for `composer.lock`, and
+  `.package-lock.json` (npm 7 and newer), `.modules.yaml` (pnpm) or `.yarn-integrity` or `.yarn-state.yml` (yarn) for
+  the JavaScript lockfiles. For any other lockfile a dir with content counts.
+- On macOS a whole package is cloned with one call, about 20 times faster than file by file. Other systems, and any
+  clone that fails, use `cp`.
 - A checkout can install, patch or delete packages freely. Other checkouts do not see it.
 
 <a id="files"></a>
@@ -242,6 +248,8 @@ schema_only = ["order*", "customer*", "!customer_group*"]
 ```
 
 Leave out the rows that make a dump large and that nobody needs locally: orders, carts, logs and queues.
+`lazy-tree db sizes` lists the tables of an `[image]` seed, largest first. Trimming matters for every worktree, not only
+for the seed: on ext4 a table is copied into the worktree's layer the first time it is opened, also by a `SELECT`.
 
 <a id="image"></a>
 
@@ -253,7 +261,7 @@ file.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `source` | required | Image that holds the dump. Log in to its registry first. When lazy-tree pulled it, it is removed again after the build |
+| `source` | required | Image that holds the dump. Log in to its registry first. When lazy-tree pulled it, it is removed again after the build and not pulled again until `lazy-tree db reseed` or a config change needs it |
 | `source_dir` | found in the image's declared volumes | Directory of the dump in `source`. Required when the image declares no volume |
 | `engine` | `"mirror.gcr.io/library/mysql:8.0"` | Server image for the seed and every worktree |
 | `loader` | `"mydumper/mydumper:latest"` | Image that runs `myloader` |
@@ -266,7 +274,7 @@ file.
 | `post_seed_files` | `[]` | Repo SQL files run once on the seed, after `post_seed` |
 | `buffer_pool` | `"32M"` | InnoDB buffer pool per worktree. A bigger one mostly duplicates the page cache all worktrees share, see [benchmarks](benchmarks.md#buffer-pool) |
 | `cpus` | `"2"` | CPU limit per worktree database. A string |
-| `spare` | `false` | Keep one ready database per seed. A new worktree takes it over in about 0.2 s, and a new spare starts at once. Costs one idle database (about 87 MiB) per seed |
+| `spare` | `false` | `true` keeps one ready database per seed, a number keeps that many, at most 10. A new worktree takes one over in about 0.15 s, and the next starts a second later. Each costs about 87 MiB of RAM. Use as many as the agents you start at the same moment |
 
 Use `post_seed` for what every worktree needs locally, such as a test login or sandbox payment keys. Hostnames do not
 belong there: they differ per worktree, see [`[domains]`](#domains).
@@ -442,6 +450,11 @@ behind is removed without anyone asking. `brew services start lazy-tree` runs ex
 `docs/agents.md`) into `AGENTS.md` and adds `@AGENTS.md` to `CLAUDE.md`, creating either
 file when it is missing. Only that section is replaced on a later run.
 `lazy-tree agents --write` refreshes it; `lazy-tree agents` prints it.
+
+The Claude Code plugin adds the same knowledge without any file in the repo. At the start of a session and of every
+subagent it tells Claude whether the checkout is the primary or a worktree and what to run, and after a
+`git worktree add` it reminds Claude to run `lazy-tree up`. A DDEV project without a config only gets a suggestion to
+run `lazy-tree init`. A `.lazy-tree-ignore` file turns it off for a checkout.
 
 ## Machine-level settings
 

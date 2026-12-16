@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 pub const INPUT_CAP: usize = 1024 * 1024;
 
@@ -210,16 +210,63 @@ pub enum Target {
     Dir(String),
 }
 
+fn expand(word: &str, vars: &HashMap<String, String>) -> String {
+    let mut out = String::new();
+    let mut rest = word;
+    while let Some((before, after)) = rest.split_once('$') {
+        out.push_str(before);
+        let braced = after.strip_prefix('{').and_then(|a| a.split_once('}'));
+        let (name, tail) = braced.unwrap_or_else(|| {
+            let end = after
+                .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .unwrap_or(after.len());
+            after.split_at(end)
+        });
+        let value = vars.get(name).cloned().or_else(|| std::env::var(name).ok());
+        out.push_str(&value.unwrap_or_else(|| format!("${name}")));
+        rest = tail;
+    }
+    out.push_str(rest);
+    out
+}
+
+fn assignment(word: &str) -> Option<(&str, &str)> {
+    let (name, value) = word.split_once('=')?;
+    let valid = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    valid.then_some((name, value))
+}
+
+fn note_assignments(words: &[String], vars: &mut HashMap<String, String>) {
+    let exported = words.first().is_some_and(|w| w == "export");
+    for word in words.iter().skip(usize::from(exported)) {
+        let Some((name, value)) = assignment(word) else {
+            return;
+        };
+        let value = expand(value, vars);
+        vars.insert(name.to_string(), value);
+    }
+}
+
+fn follow(from: Option<String>, dir: &str) -> String {
+    match from {
+        Some(base) if !dir.starts_with(['/', '~']) => format!("{base}/{dir}"),
+        _ => dir.to_string(),
+    }
+}
+
 pub fn ddev_target(text: &str) -> Option<Target> {
     let mut cwd_override: Option<String> = None;
+    let mut vars: HashMap<String, String> = HashMap::new();
     for seg in segments(text) {
         let Some(w) = words(&seg).filter(|w| !w.is_empty()) else {
             continue;
         };
+        note_assignments(&w, &mut vars);
         let first = w.first().map(String::as_str);
         if first == Some("cd") {
             if let Some(dir) = w.get(1) {
-                cwd_override = Some(dir.clone());
+                cwd_override = Some(follow(cwd_override, &expand(dir, &vars)));
             }
             continue;
         }
@@ -231,7 +278,11 @@ pub fn ddev_target(text: &str) -> Option<Target> {
             .iter()
             .any(|x| matches!(x.as_str(), "start" | "restart" | "config"))
         {
-            return Some(flag_dir.or(cwd_override).map_or(Target::Cwd, Target::Dir));
+            let dir = match flag_dir {
+                Some(d) => Some(follow(cwd_override, &expand(&d, &vars))),
+                None => cwd_override,
+            };
+            return Some(dir.map_or(Target::Cwd, Target::Dir));
         }
     }
     None
@@ -284,7 +335,19 @@ mod tests {
         );
         assert_eq!(
             ddev_target("cd a && ddev -d b start"),
-            Some(Target::Dir("b".into()))
+            Some(Target::Dir("a/b".into()))
+        );
+        assert_eq!(
+            ddev_target("S=/x/y; cd $S/repo && git pull && cd ../wt && ddev start"),
+            Some(Target::Dir("/x/y/repo/../wt".into()))
+        );
+        assert_eq!(
+            ddev_target("export A=/x B=\"$A/b\" && cd \"${B}\" && ddev start"),
+            Some(Target::Dir("/x/b".into()))
+        );
+        assert_eq!(
+            ddev_target("cd /x; cd $LT_NOT_SET_ANYWHERE && ddev start"),
+            Some(Target::Dir("/x/$LT_NOT_SET_ANYWHERE".into()))
         );
         assert_eq!(
             ddev_target("cd \"a b\" && ddev start"),

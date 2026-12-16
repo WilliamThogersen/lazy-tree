@@ -80,10 +80,14 @@ enum Command {
         #[command(subcommand)]
         command: DdevCmd,
     },
-    #[command(about = "Claude Code PreToolUse hook: prepares a checkout before ddev start")]
+    #[command(
+        about = "Claude Code hooks: prepare a checkout before ddev start, tell agents to use lazy-tree"
+    )]
     Hook {
         #[arg(long)]
         session_end: bool,
+        #[arg(long, conflicts_with = "session_end")]
+        context: bool,
     },
     #[command(about = "Print the agent guide, or write it into AGENTS.md with --write")]
     Agents {
@@ -129,7 +133,9 @@ enum Command {
         #[arg(long, default_value_t = 24)]
         min_age_hours: u64,
     },
-    #[command(about = "Database of this checkout: name, port, cli, import, dump, reclone, reseed")]
+    #[command(
+        about = "Database of this checkout: name, port, cli, import, dump, reclone, reseed, sizes"
+    )]
     Db {
         #[arg(short = 'C', value_name = "DIR")]
         dir: Option<PathBuf>,
@@ -155,6 +161,10 @@ enum Command {
         #[arg(long)]
         prune: bool,
     },
+    #[command(hide = true)]
+    FillSpare { entry: PathBuf, dir: String },
+    #[command(hide = true)]
+    FillDbSpares { dir: PathBuf, primary: PathBuf },
     #[command(about = "Disk used by the store, seeds and volumes")]
     Measure {
         #[arg(default_value = "report")]
@@ -190,6 +200,7 @@ fn db_shared(cmd: &str, dir: &Path, rest: &[String]) -> Option<Result<()>> {
             rest.first().map_or("list", String::as_str),
         )),
         "reclone" => Some(hubdb::reclone(dir)),
+        "sizes" => Some(hubdb::sizes(dir)),
         _ => None,
     }
 }
@@ -222,7 +233,7 @@ fn db(dir: Option<PathBuf>, args: &[String]) -> Result<()> {
         "seed-from" => h.seed_from(Path::new(&arg("checkout-path")?))?,
         "domains" => h.domains(rest.first().map_or("list", String::as_str))?,
         other => bail!(
-            "unknown db command: {other} (name, list, port, cli, import, dump, copy, drop, seed-from, domains, reclone, reseed, search)"
+            "unknown db command: {other} (name, list, port, cli, import, dump, copy, drop, seed-from, domains, reclone, reseed, sizes, search)"
         ),
     }
     Ok(())
@@ -268,8 +279,11 @@ fn run(cli: Cli) -> Result<i32> {
                 reclone,
             },
         )?,
-        Command::Hook { session_end: false } => return Ok(hook::run()),
-        Command::Hook { session_end: true } => return Ok(hook::session_end()),
+        Command::Hook { context: true, .. } => return Ok(hook::context()),
+        Command::Hook {
+            session_end: true, ..
+        } => return Ok(hook::session_end()),
+        Command::Hook { .. } => return Ok(hook::run()),
         Command::Down { dir } => {
             teardown::down(&absolute(&dir))?;
         }
@@ -309,6 +323,8 @@ fn run(cli: Cli) -> Result<i32> {
             watch,
             prune,
         }),
+        Command::FillDbSpares { dir, primary } => imagedb::fill_db_spares(&dir, &primary)?,
+        Command::FillSpare { entry, dir } => deps::fill_spare(&entry, &dir)?,
         Command::Measure { command, path } => measure::run(&command, path.as_deref())?,
     }
     Ok(0)

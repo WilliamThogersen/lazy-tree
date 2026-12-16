@@ -1,6 +1,28 @@
 {
-  "description": "Run lazy-tree on a DDEV checkout before any ddev start, restart or config in it, and stop a worktree's containers when its session ends.",
+  "description": "Tell Claude and its subagents when a repo uses lazy-tree, run lazy-tree on a DDEV checkout before any ddev start, restart or config in it, and stop a worktree's containers when its session ends.",
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/lazy-tree-hook\" --context",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/lazy-tree-hook\" --context",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "Bash",

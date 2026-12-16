@@ -27,6 +27,11 @@ fn load(dir: &Path) -> Result<(PathBuf, Settings)> {
     Ok((root, s))
 }
 
+pub fn sizes(dir: &Path) -> Result<()> {
+    let (root, s) = load(dir)?;
+    imagedb::print_sizes(&root, &s)
+}
+
 pub fn reseed(dir: &Path) -> Result<()> {
     let (root, s) = load(dir)?;
     if s.mode == DbMode::Image || s.image.is_some() {

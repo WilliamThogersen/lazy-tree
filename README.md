@@ -30,10 +30,10 @@ production Shopware 6 shop and a synthetic test shop:
 
 | Per extra worktree | Without lazy-tree | With lazy-tree |
 |---|---|---|
-| Database on disk, production shop | 14.3 GB | **102 MB**, on a shared 1 GB seed |
-| Time to a ready database, test shop | 20.9 s | **0.2 s**, with a warm spare |
+| Database on disk, production shop | 14.3 GB | **102 MB** at the start, on a shared 1 GB seed |
+| Time to a ready database, test shop | 18.0 s | **0.13 s**, with a warm spare |
 | RAM when nobody uses it | 56 to 122 MiB | **0**, back in 0.75 s |
-| `vendor/`, `node_modules/` | a full copy | one copy per lockfile |
+| `vendor/` of 318,000 files | 63 s, file by file | **3 s**, or a rename with `[deps] spare` |
 | DDEV name and URLs | collide with the primary | its own, one per storefront |
 
 Method, floors and scripts: [`docs/benchmarks.md`](docs/benchmarks.md).
@@ -88,8 +88,8 @@ Set up lazy-tree in this repo so many git worktrees of it can run at once.
 
 1. **Seed.** The database is loaded from the project's dump once, trimmed (orders, carts and logs come along as empty
    tables) and frozen as a Docker image.
-2. **Copy-on-write.** Each worktree runs its own server on top of the seed. Docker stores only what that worktree
-   writes, so a migration never reaches another worktree.
+2. **Copy-on-write.** Each worktree runs its own server on top of the seed. Docker stores only the tables that
+   worktree opens, so a migration never reaches another worktree.
 3. **Spare.** With `[image] spare = true`, one ready server waits. A new worktree takes it over, and the next spare
    starts in the background.
 4. **Shared files.** `vendor/` and `node_modules/` are stored once per lockfile and cloned copy-on-write. Media is
@@ -147,7 +147,7 @@ in [`docs/examples.md`](docs/examples.md).
 | `lazy-tree down` | Stop its databases, services and DDEV project. Data is kept |
 | `lazy-tree rm [--worktree]` | Remove its containers, volumes and DDEV project, and with `--worktree` the checkout |
 | `lazy-tree status` | Every checkout with its database, state and port |
-| `lazy-tree db cli\|dump\|import\|reclone\|reseed\|port` | Work with the checkout's database |
+| `lazy-tree db cli\|dump\|import\|reclone\|reseed\|sizes\|port` | Work with the checkout's database |
 | `lazy-tree service up\|stop\|rm\|reclone\|seed\|list` | Work with its `[[service]]` containers |
 | `lazy-tree ddev apply [--db-mode M]` | DDEV setup with a one-off database mode |
 | `lazy-tree idle [--apply] [--watch]` | Stop databases and services nobody uses |
@@ -174,7 +174,8 @@ checkout and any checkout with uncommitted changes.
 `lazy-tree init` writes a short guide into `AGENTS.md` and imports it in `CLAUDE.md`, so agents know how to start, use
 and remove a worktree.
 
-The Claude Code plugin also prepares a worktree before every `ddev start`, and stops it when the session ends:
+With the Claude Code plugin nobody has to mention lazy-tree. Claude and its subagents are told at the start that the
+repo uses it, worktrees are prepared before every `ddev start`, and they stop when the session ends:
 
 ```sh
 claude plugin marketplace add WilliamThogersen/lazy-tree

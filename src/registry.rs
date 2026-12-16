@@ -7,6 +7,7 @@ pub const RABBIT: &str = "wto-worktree-rabbitmq";
 pub const SEARCH: &str = "wto-worktree-search";
 pub const PROJECTS: &str = "wto-worktree-projects";
 pub const CLONE_LOCK: &str = "wto-db-clone";
+const UPDATE_WAIT_SECS: u64 = 5;
 pub const SEED_META: &str = "wto-db-seed";
 
 pub fn path(root: &Path, name: &str) -> Option<PathBuf> {
@@ -42,6 +43,20 @@ pub fn append(file: &Path, fields: &[&str]) {
     text.push_str(&fields.join("\t"));
     text.push('\n');
     let _ = std::fs::write(file, text);
+}
+
+pub fn replace(file: &Path, key: &str, value: &str) {
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _held = crate::lock::lock_entry(file, UPDATE_WAIT_SECS);
+    drop_where(file, 0, key);
+    append(file, &[key, value]);
+}
+
+pub fn forget(file: &Path, key: &str) {
+    let _held = crate::lock::lock_entry(file, UPDATE_WAIT_SECS);
+    drop_where(file, 0, key);
 }
 
 pub fn drop_where(file: &Path, col: usize, value: &str) {

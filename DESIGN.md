@@ -32,7 +32,8 @@ The database seed is the expensive part. Three backends, chosen per machine by p
 
 `layer` is the universal default. The trimmed seed is baked into an image layer (`lazy-tree/<project>-seed:<hash>`)
 and every worktree's database container runs from that image with its datadir inside the container, not in a volume.
-Overlay copies a file up on its first write, so a worktree pays for the tables it writes to and nothing else.
+Overlay copies a file up when it is first opened for writing. MySQL opens every table file that way, also for a
+`SELECT`, so a worktree pays for the tables it opens and nothing else (measured 2026-12-16 on MySQL 8.0).
 Measured on Kiri, 2026-12-15: five containers on a 520 MB seed, each writing one 8 MB file, grew the VM disk by 40 MB.
 
 Because `layer` copies whole tables, the seed must keep write-heavy tables small. That is what schema-only table groups

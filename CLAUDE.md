@@ -52,6 +52,17 @@ tests in the `mod tests` of the module that replaced it.
   the primary's database and write its domains there.
 - The domain prune pass runs in every database mode when the registry has hosts. The
   bash plugin ran it only in `primary-ddev`, so a repo that changed mode kept them.
+- Only a finished install fills the dependency store (`deps::finished`), judged by the file
+  the package manager writes last. Bash took any dir with content, so a worktree made
+  during an install shared half a `vendor`. The fixtures carry those files.
+- The dependency store lock is released before a finished entry is cloned, so worktrees
+  made at the same time do not wait for each other.
+- A spare is claimed under a machine-wide lock. Docker lets two renames of one container
+  both succeed, and the loser ended without a database.
+- A linked worktree loses DDEV route files generated for another project. They make every
+  `ddev start` on the machine wait a minute for the router.
+- The hook follows `cd` through variables and several steps. A folder it cannot find
+  blocks `ddev` with the command to run instead.
 - `.lazy-tree.toml` rejects unknown keys. The prune toggles are environment variables
   only, because they belong to the machine, not the repo.
 - `docker::text` keeps stdout when docker exits non-zero, like `$(docker ...)` in bash.

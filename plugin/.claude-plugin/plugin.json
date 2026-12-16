@@ -1,7 +1,7 @@
 {
   "name": "lazy-tree",
   "description": "Make many git worktrees of one DDEV project cheap. Runs the lazy-tree binary before every ddev start, restart or config: each linked worktree gets its own DDEV name and hostnames, shared vendor/node_modules per lockfile, and a database that costs only what it changes (image mode: a copy-on-write layer on a trimmed seed). One .lazy-tree.toml per repo controls it.",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "author": {
     "name": "William Thøgersen",
     "url": "https://github.com/WilliamThogersen"

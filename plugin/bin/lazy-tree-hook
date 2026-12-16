@@ -1,8 +1,18 @@
 #!/bin/sh
 for candidate in "${LAZY_TREE_BIN:-}" "$(command -v lazy-tree 2>/dev/null)" "$HOME/.cargo/bin/lazy-tree"; do
   if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+    if [ "${1:-}" = "--context" ]; then
+      "$candidate" hook --context 2>/dev/null
+      exit 0
+    fi
     exec "$candidate" hook "$@"
   fi
 done
+if [ "${1:-}" = "--context" ]; then
+  if [ -f .lazy-tree.toml ]; then
+    echo "This repo uses lazy-tree, but the lazy-tree binary is not installed. Tell the user: brew install WilliamThogersen/tap/lazy-tree"
+  fi
+  exit 0
+fi
 echo "lazy-tree: binary not found, worktree not prepared. Install it with: brew install WilliamThogersen/tap/lazy-tree" >&2
 exit 0

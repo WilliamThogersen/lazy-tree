@@ -50,6 +50,7 @@ fn seed_primary(repo: &Path) {
     for m in ["m1", "m2", "m3", "m4", "m5"] {
         fs::create_dir_all(repo.join("node_modules").join(m)).unwrap();
     }
+    write(&repo.join("node_modules/.package-lock.json"), "{}\n");
 }
 
 fn applied(fx: &Fx, dir: &Path) {
@@ -451,6 +452,55 @@ fn pruned_store_reseeds_from_a_sibling_checkout() {
 }
 
 #[test]
+fn a_half_filled_store_is_replaced_by_a_finished_tree() {
+    let fx = fixture();
+    let app = shared(&fx);
+    let store = store_entry(&fx, "vendor", &app.repo.join("composer.lock"));
+    fs::remove_file(store.join("autoload.php")).unwrap();
+    fs::remove_dir_all(store.join("pkg3")).unwrap();
+    let wc = fx.worktree(&app.repo, "wt/c");
+    applied(&fx, &wc);
+    assert!(
+        wc.join("vendor/pkg3").is_dir() && store.join("pkg3").is_dir(),
+        "the new worktree and the store get the finished tree"
+    );
+}
+
+#[test]
+fn a_new_worktree_takes_over_the_ready_copy() {
+    let fx = fixture();
+    let app = shared(&fx);
+    let toml = format!("{DEPS_ENV}\nWTO_DEPS_SPARE=1\n");
+    write(&app.repo.join(".ddev/worktree-optimizer.env"), &toml);
+    applied(&fx, &app.repo);
+    let store = store_entry(&fx, "vendor", &app.repo.join("composer.lock"));
+    let spare = store.parent().unwrap().join(".spare");
+    wait_for(&spare);
+    write(&spare.join("from-spare"), "");
+    let wc = fx.worktree(&app.repo, "wt/c");
+    applied(&fx, &wc);
+    assert!(
+        wc.join("vendor/from-spare").is_file() && wc.join("vendor/pkg1").is_dir(),
+        "the worktree got the ready copy"
+    );
+    wait_for(&spare);
+    assert!(
+        !spare.join("from-spare").exists(),
+        "a new copy is made from the store"
+    );
+}
+
+fn wait_for(path: &Path) {
+    for _ in 0..200 {
+        if path.exists() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    panic!("{} never appeared", path.display());
+}
+
+#[test]
 fn mutagen_ignores_a_shared_dir_but_only_in_this_checkout() {
     let fx = fixture();
     let app = shared(&fx);
@@ -526,6 +576,12 @@ fn a_changed_lockfile_never_caches_the_old_tree_under_the_new_hash() {
     fs::remove_dir_all(app.wb.join("vendor")).unwrap();
     applied(&fx, &app.wb);
     fs::create_dir_all(app.wb.join("vendor/new-pkg")).unwrap();
+    applied(&fx, &app.wb);
+    assert!(
+        !new_entry.join("new-pkg").exists(),
+        "an install that has not finished is never shared"
+    );
+    write(&app.wb.join("vendor/autoload.php"), "new\n");
     applied(&fx, &app.wb);
     assert!(
         new_entry.join("new-pkg").is_dir(),
