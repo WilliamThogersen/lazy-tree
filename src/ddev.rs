@@ -102,9 +102,7 @@ pub fn config_files(root: &Path) -> Vec<PathBuf> {
                 && n != "config.yaml"
                 && !matches!(
                     n.as_str(),
-                    "config.local.yaml"
-                        | "config.worktree-optimizer.local.yaml"
-                        | "config.wexo-worktree.local.yaml"
+                    "config.local.yaml" | "config.worktree-optimizer.local.yaml"
                 )
         })
         .collect();

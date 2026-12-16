@@ -44,6 +44,9 @@ tests in the `mod tests` of the module that replaced it.
 - An `additional_fqdns` entry whose first label is not the project name gets its own
   worktree hostname (`<slug>-<label>.<tld>`). Bash mapped every fqdn to the main
   worktree host, which left multi-storefront shops with one reachable storefront.
+- A checkout another worktree tool manages is left alone when it has a
+  `.lazy-tree-ignore` file or a file listed in `LAZY_TREE_FOREIGN_MARKERS`. Bash
+  hard-coded one company tool's marker file; the repo names no company.
 - `.lazy-tree.toml` rejects unknown keys. The prune toggles are environment variables
   only, because they belong to the machine, not the repo.
 - `docker::text` keeps stdout when docker exits non-zero, like `$(docker ...)` in bash.

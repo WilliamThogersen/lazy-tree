@@ -248,13 +248,17 @@ fn name_isolation_without_opt_in() {
 }
 
 #[test]
-fn checkouts_wexo_cli_worktree_manages_are_left_alone() {
+fn checkouts_another_tool_manages_are_left_alone() {
     let mut fx = fixture();
+    fx.set_env(
+        "LAZY_TREE_FOREIGN_MARKERS",
+        ".ddev/config.other.yaml:.ddev/config.other-worktree.local.yaml",
+    );
     let app = myapp(&fx);
-    let wx = fx.worktree(&app.repo, "wt/wexo");
+    let wx = fx.worktree(&app.repo, "wt/other");
     write(
-        &wx.join(".ddev/config.wexo-worktree.local.yaml"),
-        "override_config: true\nname: myapp-wexo\n",
+        &wx.join(".ddev/config.other-worktree.local.yaml"),
+        "override_config: true\nname: myapp-other\n",
     );
     write(
         &wx.join(".ddev/worktree-optimizer.env"),
@@ -265,20 +269,20 @@ fn checkouts_wexo_cli_worktree_manages_are_left_alone() {
     let run = fx.apply(&wx);
     assert_eq!(
         run.code, 0,
-        "wexo-cli worktree: apply.sh succeeds, so the ddev command runs"
+        "foreign worktree: apply.sh succeeds, so the ddev command runs"
     );
     assert!(
         !wx.join(".ddev/config.local.yaml").exists(),
-        "wexo-cli worktree: no config.local.yaml"
+        "foreign worktree: no config.local.yaml"
     );
     assert_eq!(
         read(&wx.join(".env.local")).trim_end(),
         MYSQL_URL,
-        "wexo-cli worktree: .env.local untouched"
+        "foreign worktree: .env.local untouched"
     );
     assert!(
-        run.all().contains("wexo-cli"),
-        "wexo-cli worktree: says why"
+        run.all().contains("another tool"),
+        "foreign worktree: says why"
     );
     write(
         &wx.join(".ddev/worktree-optimizer.env"),
@@ -291,17 +295,17 @@ fn checkouts_wexo_cli_worktree_manages_are_left_alone() {
     assert_ne!(
         hub.code,
         0,
-        "wexo-cli worktree: hub-db refuses: {}",
+        "foreign worktree: hub-db refuses: {}",
         hub.all()
     );
     assert!(
         !hub.all().contains("fresh clone"),
-        "wexo-cli worktree: no fresh-clone claim: {}",
+        "foreign worktree: no fresh-clone claim: {}",
         hub.all()
     );
     assert!(
-        hub.all().contains("wexo-cli"),
-        "wexo-cli worktree: hub-db says why"
+        hub.all().contains("another tool"),
+        "foreign worktree: hub-db says why"
     );
 }
 
@@ -839,5 +843,31 @@ fn shopware_only_the_live_theme_folders_are_cloned() {
     assert!(
         log.contains("live theme folders unknown"),
         "the fallback is logged: {log}"
+    );
+}
+
+#[test]
+fn foreign_markers_need_listing_or_an_ignore_file() {
+    let mut fx = fixture();
+    let app = myapp(&fx);
+    let wt = fx.worktree(&app.repo, "wt/plain");
+    write(
+        &wt.join(".ddev/config.other-worktree.local.yaml"),
+        "override_config: true\n",
+    );
+    fx.set_env("WTO_QUIET", "0");
+    let run = fx.apply(&wt);
+    assert_eq!(run.code, 0, "unlisted marker: apply succeeds");
+    assert!(
+        !run.all().contains("another tool"),
+        "unlisted marker: lazy-tree still manages the checkout: {}",
+        run.all()
+    );
+    write(&wt.join(".lazy-tree-ignore"), "");
+    let ignored = fx.apply(&wt);
+    assert!(
+        ignored.all().contains(".lazy-tree-ignore exists"),
+        "ignore file: checkout left alone: {}",
+        ignored.all()
     );
 }

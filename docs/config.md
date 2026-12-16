@@ -204,4 +204,5 @@ machine keeps:
 | `WTO_LOCK_WAIT` | Seconds to wait for a store or project-list lock (default 120) |
 | `WTO_DDEV_PROJECT_LIST` | DDEV's project list, for tests |
 | `LAZY_TREE_QUIET` or `WTO_QUIET` | `1` hides progress messages |
+| `LAZY_TREE_FOREIGN_MARKERS` | Colon-separated files, relative to the checkout, that mark a checkout another worktree tool manages. lazy-tree leaves such a checkout alone, as it does one with a `.lazy-tree-ignore` file |
 | `LAZY_TREE_FORCE` | `1` lets `lazy-tree db import/copy/drop` touch a database every worktree shares |

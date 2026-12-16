@@ -35,10 +35,21 @@ pub struct Options {
 
 const MODE_CHOICES: &str = "off, isolated, primary, primary-ddev, clone, image or default";
 
-fn wexo_cli_managed(root: &Path) -> bool {
-    root.join(".ddev")
-        .join("config.wexo-worktree.local.yaml")
-        .is_file()
+const IGNORE_FILE: &str = ".lazy-tree-ignore";
+const MAX_FOREIGN_MARKERS: usize = 16;
+
+pub fn foreign_marker(root: &Path) -> Option<String> {
+    if root.join(IGNORE_FILE).is_file() {
+        return Some(IGNORE_FILE.to_string());
+    }
+    let listed = std::env::var("LAZY_TREE_FOREIGN_MARKERS").unwrap_or_default();
+    listed
+        .split(':')
+        .map(str::trim)
+        .filter(|m| !m.is_empty() && !m.starts_with('/') && !m.split('/').any(|p| p == ".."))
+        .take(MAX_FOREIGN_MARKERS)
+        .find(|m| root.join(m).is_file())
+        .map(str::to_string)
 }
 
 fn resolve_root(target: &Path) -> Result<Option<PathBuf>> {
@@ -51,9 +62,9 @@ fn resolve_root(target: &Path) -> Result<Option<PathBuf>> {
     if !root.join(".ddev").is_dir() && settings::config_file(&root).is_none() {
         return Ok(None);
     }
-    if wexo_cli_managed(&root) {
+    if let Some(marker) = foreign_marker(&root) {
         out::log(&format!(
-            "{} is managed by wexo-cli worktree, left alone (restart it with: wexo-cli wt up)",
+            "{} is managed by another tool ({marker} exists), left alone",
             root.display()
         ));
         return Ok(None);

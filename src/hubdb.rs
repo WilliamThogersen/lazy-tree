@@ -16,13 +16,9 @@ pub struct Db {
 fn load(dir: &Path) -> Result<(PathBuf, Settings)> {
     let root = git::toplevel(dir)
         .with_context(|| format!("not inside a git checkout: {}", dir.display()))?;
-    if root
-        .join(".ddev")
-        .join("config.wexo-worktree.local.yaml")
-        .is_file()
-    {
+    if let Some(marker) = crate::apply::foreign_marker(&root) {
         bail!(
-            "{} is managed by wexo-cli worktree: use `wexo-cli wt up --db clone` or `--db shared` for its database",
+            "{} is managed by another tool ({marker} exists): lazy-tree leaves its database alone",
             root.display()
         );
     }
